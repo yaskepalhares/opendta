@@ -443,7 +443,7 @@ Um bloco por área de [Faltam para a 1.0](#faltam-para-a-10): o tamanho é o nú
 
 ## Fase 44: `cls` ✅
 
-- [x] `cls` limpa a janela Results na interface gráfica (também Ctrl+L, Edit > Clear Results) e o terminal no console; os arquivos de log abertos mantêm o texto (`commands/uicmd.py`, `core/output.py`, `cli.py`, `gui/main_window.py`, `gui/panes.py` e `gui/window_layout.py`), com página de ajuda e testes.
+- [x] `cls` limpa a janela Results na interface gráfica (também Ctrl+L, Edit > Clear Results) e o terminal no console; os arquivos de log abertos mantêm o texto (`commands/uicmd.py`, `core/output.py`, `cli.py`, `gui/main_window.py`, `gui/panes.py` e `gui/window_layout.py`), com página de ajuda e testes. Por @kylebutts em [#135](https://github.com/yaskepalhares/opendta/pull/135)
 - Conferido com o log do Stata 14: caso `2011` (o log registra o comando e mantém o texto; o que vem depois de `cls` é ignorado). Ainda `VERIFY`: o que a janela Results mostra logo depois do `cls`, que o modo batch não permite ver
 
 ## Fase 45: BRR com matrizes de Hadamard de qualquer ordem ✅

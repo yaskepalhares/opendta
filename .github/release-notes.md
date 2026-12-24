@@ -1,5 +1,35 @@
 **English** · [Português](#português)
 
+## What's new in 0.15.0
+
+New:
+
+- **Postestimation after `regress`**: `estat szroeter`, `imtest`, `esize`, `archlm`, `bgodfrey` and `durbinalt`; `estat hettest` with `mtest()`; the `dfbeta` command; the plots `avplot`, `avplots`, `cprplot`, `acprplot` and `lvr2plot`; and `predict` with `dfbeta()`, `dfits`, `covratio`, `welsch`, `pr()`, `e()` and `ystar()`. In [#144](https://github.com/yaskepalhares/opendta/pull/144).
+- **`cls`** clears the Results window, also with Ctrl+L or **Edit → Clear Results**. Open logs keep their text. By @kylebutts in [#135](https://github.com/yaskepalhares/opendta/pull/135).
+- **The `opendta` command in your terminal**: **Help → Install 'opendta' Command in PATH** sets it up on macOS, Linux and Windows. By @kylebutts in [#133](https://github.com/yaskepalhares/opendta/pull/133).
+- **`svy brr` with Hadamard matrices of any order** (12, 20, 24...), passed in `hadamard()`. Suggested by @skolenik in [#137](https://github.com/yaskepalhares/opendta/issues/137).
+
+Changes that can affect a do-file:
+
+- After `mi estimate`, `e(b)` and `e(V)` exist only with the `post` option, as in Stata; `e(b_mi)` and `e(V_mi)` are always there.
+- In `mi impute chained` and `monotone`, a variable imputed with `logit`, `ologit` or `mlogit` enters the other models as a factor variable (`i.b`), as in Stata, so the imputed values change.
+- `predict` after `regress` stops with Stata's message when a statistic is not valid after robust standard errors or with weights.
+
+Fixes:
+
+- **`webuse` downloads the example datasets again**: the site refused OpenDTA's requests. By @kylebutts in [#134](https://github.com/yaskepalhares/opendta/pull/134).
+- `anova` and `manova` with an interaction that enters without its main effects (`anova y g c.x#f`, `anova y g#f`) fitted a model with too few degrees of freedom. In [#145](https://github.com/yaskepalhares/opendta/pull/145).
+- `fay()` in the `svy` prefix was ignored without a message, which gave the standard errors of BRR without Fay's adjustment. Found through [#137](https://github.com/yaskepalhares/opendta/issues/137), by @skolenik.
+- `estat hettest` and `estat ovtest` ignored the weights of the regression, and `estat hettest, mtest` ignored the option.
+- `test` after `mi estimate: regress` no longer stops with an internal error.
+- `swilk` gives the same digits as Stata 14 with tied values and with few observations.
+
+### Thanks
+
+Thanks to @kylebutts for three pull requests in this version, and to @skolenik for the suggestion of Hadamard matrices, which also uncovered the `fay()` error, and for the design of `mi` with `svyset` ([#136](https://github.com/yaskepalhares/opendta/issues/136)), planned for after 1.0.
+
+**Full changelog**: https://github.com/yaskepalhares/opendta/compare/v0.14.2...v0.15.0
+
 ## What's new in 0.14.2
 
 Fixes:
@@ -112,6 +142,36 @@ Personal study project, released under the MIT License. Stata is a registered tr
 ---
 
 ## Português
+
+### Novidades da 0.15.0
+
+Novo:
+
+- **Pós-estimação após `regress`**: `estat szroeter`, `imtest`, `esize`, `archlm`, `bgodfrey` e `durbinalt`; `estat hettest` com `mtest()`; o comando `dfbeta`; os gráficos `avplot`, `avplots`, `cprplot`, `acprplot` e `lvr2plot`; e `predict` com `dfbeta()`, `dfits`, `covratio`, `welsch`, `pr()`, `e()` e `ystar()`. Em [#144](https://github.com/yaskepalhares/opendta/pull/144).
+- **`cls`** limpa a janela Results, também com Ctrl+L ou **Editar → Limpar Results**. Os logs abertos mantêm o texto. Por @kylebutts em [#135](https://github.com/yaskepalhares/opendta/pull/135).
+- **O comando `opendta` no terminal**: **Ajuda → Instalar o comando 'opendta' no PATH** faz a instalação no macOS, no Linux e no Windows. Por @kylebutts em [#133](https://github.com/yaskepalhares/opendta/pull/133).
+- **`svy brr` com matrizes de Hadamard de qualquer ordem** (12, 20, 24...), passadas em `hadamard()`. Sugerido por @skolenik em [#137](https://github.com/yaskepalhares/opendta/issues/137).
+
+Mudanças que podem afetar um do-file:
+
+- Depois de `mi estimate`, `e(b)` e `e(V)` só existem com a opção `post`, como no Stata; `e(b_mi)` e `e(V_mi)` existem sempre.
+- Em `mi impute chained` e `monotone`, uma variável imputada com `logit`, `ologit` ou `mlogit` entra nos outros modelos como variável de fator (`i.b`), como no Stata, e por isso os valores imputados mudam.
+- `predict` após `regress` para com a mensagem do Stata quando a estatística não vale após erros-padrão robustos ou com pesos.
+
+Correções:
+
+- **`webuse` volta a baixar as bases de exemplo**: o site recusava os pedidos do OpenDTA. Por @kylebutts em [#134](https://github.com/yaskepalhares/opendta/pull/134).
+- `anova` e `manova` com uma interação sem os efeitos principais (`anova y g c.x#f`, `anova y g#f`) ajustavam um modelo com menos graus de liberdade do que deviam. Em [#145](https://github.com/yaskepalhares/opendta/pull/145).
+- `fay()` no prefixo `svy` era ignorado sem aviso, o que dava os erros-padrão do BRR sem o ajuste de Fay. Encontrado a partir da [#137](https://github.com/yaskepalhares/opendta/issues/137), de @skolenik.
+- `estat hettest` e `estat ovtest` ignoravam os pesos da regressão, e `estat hettest, mtest` ignorava a opção.
+- `test` depois de `mi estimate: regress` não para mais com um erro interno.
+- `swilk` dá os mesmos dígitos do Stata 14 com valores empatados e com poucas observações.
+
+#### Agradecimentos
+
+Agradecemos a @kylebutts pelos três pull requests desta versão, e a @skolenik pela sugestão das matrizes de Hadamard, que também revelou o erro do `fay()`, e pelo desenho do `mi` com `svyset` ([#136](https://github.com/yaskepalhares/opendta/issues/136)), planejado para depois da 1.0.
+
+**Lista completa de mudanças**: https://github.com/yaskepalhares/opendta/compare/v0.14.2...v0.15.0
 
 ### Novidades da 0.14.2
 
