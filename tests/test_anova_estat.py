@@ -146,3 +146,44 @@ def test_estat_dwatson_matches_formula_and_skips_gaps(run):
     r = run.session.r
     assert r["dw"] == pytest.approx(dw, rel=1e-10)
     assert (r["N"], r["k"], r["N_gaps"]) == (29, 2, 1)
+
+
+# the df and the partial SS are those of Stata (compat 2018); g has 3 levels and f has 2
+@pytest.mark.parametrize("terms, df", [
+    ("g c.x#f", [2, 2]),
+    ("c.x#f", [2]),
+    ("g c.x c.x#f", [2, 1, 1]),
+    ("g f c.x#f", [2, 1, 2]),
+    ("g f c.x c.x#f", [2, 1, 1, 1]),
+    ("c.x#f c.x", [1, 1]),
+    ("g#f", [5]),
+    ("g g#f", [2, 3]),
+    ("g#f f", [4, 1]),
+    ("g f c.x c.x#g#f", [2, 1, 1, 5]),
+    ("g|f", [5]),
+])
+def test_anova_interaction_without_main_effects(run, terms, df):
+    run("clear\nset obs 60\ngen g = 1 + mod(_n*7, 3)\ngen f = 1 + mod(int(_n/2), 2)\n"
+        "gen x = mod(_n*17, 23)\ngen y = x*f + g + mod(_n*31, 11)")
+    run(f"anova y {terms}")
+    e = run.session.e
+    assert [e[f"df_{k}"] for k in range(1, len(df) + 1)] == df
+    assert e["df_m"] == sum(df) == e["rank"] - 1
+
+
+def test_anova_one_slope_per_level(run):
+    run("clear\nset obs 60\ngen g = 1 + mod(_n*7, 3)\ngen f = 1 + mod(int(_n/2), 2)\n"
+        "gen x = mod(_n*17, 23)\ngen y = x*f + g + mod(_n*31, 11)")
+    out = run("anova y g c.x#f")
+    assert "f#x |" in out
+    ss, rss = run.session.e["ss_2"], run.session.e["rss"]
+    run("quietly regress y i.g i.f#c.x")
+    assert run.session.e["rss"] == pytest.approx(rss, rel=1e-10)
+    run("quietly regress y i.g")
+    assert run.session.e["rss"] - rss == pytest.approx(ss, rel=1e-10)
+
+
+def test_anova_continuous_in_nested_term_is_an_error(run):
+    run("clear\nset obs 20\ngen f = mod(_n, 2)\ngen x = _n\ngen y = mod(_n*7, 5)")
+    run("capture anova y f c.x|f")
+    assert run.session.rc == 198

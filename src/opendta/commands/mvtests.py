@@ -340,8 +340,8 @@ def cmd_manova(s: "Session", args: str) -> None:
     for n_ in allvars:
         x = ds.get(n_).data[mask].astype(float)
         data[n_] = (x, sorted(set(x.tolist())))
-    blocks = [A._term_matrix(t_, data) for t_ in terms]
     sequential = bool(o.get("sequential"))
+    blocks = A._term_matrices(terms, data, sequential)
     one = np.ones((Y.shape[0], 1))
     Xfull = np.column_stack([one] + blocks)
     E, rank = _resid_sscp(Xfull, Y, ww)

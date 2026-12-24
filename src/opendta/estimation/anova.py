@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import math
 import re
+from itertools import combinations
 from typing import TYPE_CHECKING
 
 import numpy as np
@@ -229,7 +230,9 @@ class _Term:
     def __init__(self, comps: list[tuple[str, bool]], nest: list[str], seps: list[str] | None = None):
         # seps: the separators between the nesting variables as typed (A|B|C nests A in the cells
         # of B and C; the name keeps the "|")
-        self.comps, self.nest, self.seps = comps, nest, seps or ["#"] * max(len(nest) - 1, 0)
+        # the factors come first: c.x#f is f#x (compat 2018)
+        self.comps = sorted(comps, key=lambda c: c[1])
+        self.nest, self.seps = nest, seps or ["#"] * max(len(nest) - 1, 0)
 
     @property
     def name(self) -> str:
@@ -259,11 +262,13 @@ def _parse_terms(s: "Session", text: str, continuous: set[str]):
         nest = [s.expand_varlist(n)[0] for n in re.split(r"[|#]", right)] if bar else []
         seps = re.findall(r"[|#]", right) if bar else []
         if "##" in left:
-            from itertools import combinations
             comps = [_comp(s, p_, continuous) for p_ in left.split("##")]
             new = [list(c) for size in range(1, len(comps) + 1) for c in combinations(comps, size)]
         else:
             new = [[_comp(s, p_, continuous) for p_ in left.split("#")]]
+        if bar and any(cont for c in new for _, cont in c):
+            raise StataError(198, "invalid interaction specification;\n"
+                                  "'|' requires a factor variable on each side")
         for c in new:
             term = _Term(c, nest, seps)
             if term.key() not in seen:
@@ -281,8 +286,11 @@ def _comp(s: "Session", tok: str, continuous: set[str]) -> tuple[str, bool]:
     return name, (prefix == "c" or name in continuous)
 
 
-def _effect_columns(x: np.ndarray, levels: list) -> np.ndarray:
-    """Deviation coding: k-1 columns, the last category = -1."""
+def _effect_columns(x: np.ndarray, levels: list, reference: bool = False) -> np.ndarray:
+    """Deviation coding: k-1 columns, the last category = -1. With `reference`, the indicators
+    of the levels after the first, as in regress."""
+    if reference:
+        return (x[:, None] == np.array(levels[1:])).astype(float)
     k = len(levels)
     cols = np.zeros((len(x), max(k - 1, 0)))
     for j, lv in enumerate(levels[:-1]):
@@ -292,39 +300,64 @@ def _effect_columns(x: np.ndarray, levels: list) -> np.ndarray:
     return cols
 
 
-def _crossed(comps, data: dict, rows: np.ndarray) -> np.ndarray:
-    mats = []
+def _crossed(comps, data: dict, rows: np.ndarray, reference: bool = False) -> np.ndarray:
+    out = np.ones((len(rows), 1))
     for name, cont in comps:
-        x, levels = data[name]
-        x = x[rows]
-        if cont:
-            mats.append((x - x.mean())[:, None])
-        else:
-            mats.append(_effect_columns(x, sorted(set(x.tolist()))))
-    out = mats[0]
-    for m_ in mats[1:]:
+        x = data[name][0][rows]
+        m_ = x[:, None] if cont else _effect_columns(x, sorted(set(x.tolist())), reference)
         out = np.einsum("ij,ik->ijk", out, m_).reshape(len(out), -1)
     return out
 
 
-def _term_matrix(t: _Term, data: dict) -> np.ndarray:
+def _subsets(items: list) -> list[tuple]:
+    return [c for size in range(len(items) + 1) for c in combinations(items, size)]
+
+
+def _term_matrices(terms: list[_Term], data: dict, sequential: bool = False) -> list[np.ndarray]:
+    """Columns of each term. The cells of a term split into one effect per subset of its factors
+    (g#f: constant, g, f and g by f), and each effect of the model belongs to a single term: the
+    one with the fewest variables that contains it or, among equals, the first (compat 2018).
+    So g#f has only the g by f effect after g and f, but all of them when it enters alone.
+    The sequential SS use the coding of regress, which matters when g#f comes before g and f.
+
+    VERIFY: when two terms share an effect and neither contains the other (g#f g#h without g),
+    the df match Stata, but its partial SS follow the column that its regress omits as collinear,
+    which drop_collinear does not reproduce."""
     n = len(next(iter(data.values()))[0])
-    if not t.nest:
-        return _crossed(t.comps, data, np.arange(n))
-    # nested: the coding of the components is built within each cell of the nesting
-    # variables, so the term does not repeat their effects
-    cells = np.zeros(n, dtype=np.int64)
-    for v in t.nest:
-        x = data[v][0]
-        cells = cells * (len(data[v][1]) + 1) + np.searchsorted(data[v][1], x)
+    owned = {((), ())}          # the constant
+    out: list[np.ndarray] = [np.zeros((n, 0))] * len(terms)
+    for k in sorted(range(len(terms)), key=lambda k: len(terms[k].variables)):
+        t = terms[k]
+        cont = [c for c in t.comps if c[1]]
+        # a|b: the effects of a are coded within the cells of b, and only those of b are split
+        split = [(v, False) for v in t.nest] if t.nest else [c for c in t.comps if not c[1]]
+        blocks = [_nested_matrix(t, data, sequential)] if t.nest else []
+        for sub in _subsets(split):
+            if _effect_key(sub, cont) not in owned:
+                blocks.append(_crossed(list(sub) + cont, data, np.arange(n), sequential))
+        factors = [(v, False) for v in t.variables if (v, True) not in cont]
+        owned |= {_effect_key(sub, cont) for sub in _subsets(factors)}
+        out[k] = np.column_stack([np.zeros((n, 0))] + blocks)
+    return out
+
+
+def _effect_key(factors, cont) -> tuple:
+    return tuple(sorted(n for n, _ in factors)), tuple(sorted(n for n, _ in cont))
+
+
+def _nested_matrix(t: _Term, data: dict, reference: bool) -> np.ndarray:
+    # the coding of the components is built within each cell of the nesting variables, so the
+    # term does not repeat their effects
+    cells = _cells(data, t.nest)
+    n = len(cells)
     blocks = []
     for c in np.unique(cells):
         rows = np.flatnonzero(cells == c)
-        sub = _crossed(t.comps, data, rows)
+        sub = _crossed(t.comps, data, rows, reference)
         full = np.zeros((n, sub.shape[1]))
         full[rows] = sub
         blocks.append(full)
-    return np.column_stack(blocks) if blocks else np.zeros((n, 0))
+    return np.column_stack(blocks)
 
 
 def _rss(X: np.ndarray, y: np.ndarray, w: np.ndarray) -> tuple[float, int]:
@@ -371,7 +404,7 @@ def cmd_anova(s: "Session", args: str) -> None:
     for n in allvars:
         x = s.data.get(n).data[mask].astype(float)
         data[n] = (x, sorted(set(x.tolist())))
-    blocks = [_term_matrix(t_, data) for t_ in terms]
+    blocks = _term_matrices(terms, data, sequential)
     one = np.ones((len(y), 1))
     Xfull = np.column_stack([one] + blocks)
     rss, rank = _rss(Xfull, y, ww)
@@ -448,11 +481,8 @@ def cmd_anova(s: "Session", args: str) -> None:
     wtxt = f" [{wtype}={p.weight[1]}]" if p.weight else ""
     cond = f" if {p.if_}" if p.if_ else ""
     rng = f" in {p.in_}" if p.in_ else ""
-    s.output.quiet_depth += 1
-    try:
+    with s.output.quietly():
         s.interp._execute_expanded(f"regress {dep} {rhs}{wtxt}{cond}{rng}")
-    finally:
-        s.output.quiet_depth -= 1
 
     out = s.output
     out.write("\n", "text")
