@@ -4,6 +4,17 @@ matrix utilities, tests, quantile regressions, pk and forecast."""
 import pytest
 
 
+def test_cls_command(run):
+    cleared = []
+    run.session.output.add_clear_listener(lambda: cleared.append(True))
+    assert run("cls") == "" and run.rc == 0
+    assert cleared == [True]
+    # Stata ignores what follows the command
+    assert run("cls extra") == "" and run.rc == 0
+    assert run("cls, extra") == "" and run.rc == 0
+    assert cleared == [True] * 3
+
+
 @pytest.mark.parametrize("cmd, rc, msg", [
     ("hettest", 301, "last estimates not found"), ("ovtest", 301, "last estimates not found"),
     ("lstat", 301, "last estimates not found"), ("treatreg", 301, "last estimates not found"),

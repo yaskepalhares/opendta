@@ -1,4 +1,4 @@
-"""Commands that open interface windows: doedit."""
+"""Commands of the interface windows: doedit and cls."""
 
 from __future__ import annotations
 
@@ -18,3 +18,11 @@ def cmd_doedit(s: "Session", args: str) -> None:
     hook = s.ui_hooks.get("doedit")
     if hook is not None:
         hook(strip_outer_quotes(args.strip()))
+
+
+@command("cls")
+def cmd_cls(s: "Session", args: str) -> None:
+    """Clears the Results window ([R] cls); open logs keep their text and record the command.
+    In the console it clears the terminal (Stata's console does not have the command); batch
+    mode has nothing to clear. Stata ignores whatever follows the command."""
+    s.output.clear()
