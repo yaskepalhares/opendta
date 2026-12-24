@@ -353,6 +353,7 @@ def _cell_label(ds, col) -> str:
     from .fvars import _level_text
     parts = col.name.split("#")
     texts = []
+    sep = " "             # "2 1" without value labels, "medio#1" with one (compat 2020)
     k = 0
     for p in parts:
         if p.startswith("c.") or "." not in p or not p[0].isdigit():
@@ -366,8 +367,8 @@ def _cell_label(ds, col) -> str:
             if v.value_label and lv is not None:
                 lab = ds.value_labels.get(v.value_label, {}).get(int(lv))
                 if lab:
-                    txt = lab
+                    txt, sep = lab, "#"
         except Exception:   # noqa: BLE001
             pass
         texts.append(txt)
-    return "#".join(texts) if texts else col.labels[1]
+    return sep.join(texts) if texts else col.labels[1]

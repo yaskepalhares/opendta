@@ -187,3 +187,99 @@ def test_anova_continuous_in_nested_term_is_an_error(run):
     run("clear\nset obs 20\ngen f = mod(_n, 2)\ngen x = _n\ngen y = mod(_n*7, 5)")
     run("capture anova y f c.x|f")
     assert run.session.rc == 198
+
+
+_ANOVA_DATA = ("clear\nset obs 60\ngen g = 1 + mod(_n*7, 3)\ngen f = 1 + mod(int(_n/2), 2)\n"
+               "gen h = 1 + (mod(_n*5, 13) > 6)\ngen x = mod(_n*17, 23)\n"
+               "gen y = x*f + g + mod(_n*31, 11)")
+
+
+def test_regress_replays_after_anova(run):
+    run(_ANOVA_DATA)
+    table = run("regress y i.g i.f")
+    run("quietly anova y g f")
+    assert run("regress") == table
+    assert run.session.e["cmd"] == "anova"
+    assert "[90% Conf. Interval]" in run("regress, level(90)")
+    run("quietly anova y g h|g")
+    out = run("regress, noheader")
+    assert "h|g |" in out and "2 1  |" in out
+    assert "1b.h|2o.g" in run.session.e["b"].colnames
+
+
+@pytest.mark.parametrize("term, k", [("g", 1), ("i.g", 1), ("c.x", 3), ("g#f", 4), ("f#g", 4)])
+@pytest.mark.parametrize("options", ["", ", sequential"])
+def test_test_term_after_anova(run, term, k, options):
+    run(_ANOVA_DATA)
+    run("quietly anova y g f c.x g#f")
+    e = dict(run.session.e)
+    run(f"quietly anova y g f c.x g#f{options}")
+    out = run(f"test {term}")
+    r = run.session.r
+    assert "Partial SS" in out and "Residual |" in out
+    assert r["ss"] == pytest.approx(e[f"ss_{k}"], rel=1e-9)
+    assert (r["df"], r["df_r"]) == (e[f"df_{k}"], e["df_r"])
+    assert r["F"] == pytest.approx(e[f"F_{k}"], rel=1e-9)
+    assert "p" not in r
+
+
+def test_test_with_an_error_term(run):
+    run(_ANOVA_DATA)
+    run("quietly anova y g / h|g /")
+    e = dict(run.session.e)
+    out = run("test g / h|g")
+    r = run.session.r
+    assert "Residual" not in out
+    assert r["F"] == pytest.approx(e["F_1"], rel=1e-9)
+    assert (r["rss"], r["df_r"]) == (pytest.approx(e["ss_2"], rel=1e-9), 3)
+
+
+def test_joint_test_is_the_loss_of_fit_without_interactions(run):
+    run(_ANOVA_DATA)
+    run("quietly regress y i.h")
+    rss = run.session.e["rss"]
+    run("quietly anova y g f h")
+    run("test g f")
+    assert run.session.r["ss"] == pytest.approx(rss - run.session.e["rss"], rel=1e-9)
+    assert run.session.r["df"] == 3
+
+
+@pytest.mark.parametrize("cmd, rc", [
+    ("test x", 0), ("test 2.g = 3.g", 0), ("test 2.g#2.f", 0), ("test, showorder", 0),
+    ("test g x", 111), ("test f#x", 111), ("test h", 111), ("test g / h", 147), ("test / g", 198),
+    ("test g /", 198), ("test g, foo", 198), ("test, mtest", 198), ("test g, symbolic", 198),
+])
+def test_test_after_anova_return_codes(run, cmd, rc):
+    run(_ANOVA_DATA)
+    run("quietly anova y g f c.x g#f")
+    run(f"capture {cmd}")
+    assert run.session.rc == rc
+
+
+def test_test_matrix_after_anova(run):
+    run(_ANOVA_DATA)
+    run("quietly anova y g f")
+    run("test 2.g = 3.g")
+    F = run.session.r["F"]
+    run("matrix A = (0, 1, -1, 0, 0, 0)")
+    assert " ( 1)  2.g - 3.g = 0" in run("test, test(A)")
+    assert run.session.r["F"] == pytest.approx(F, rel=1e-12)
+    run("matrix A = (0, 1, -1)\ncapture test, test(A)")
+    assert run.session.rc == 503
+
+
+def test_options_refused_by_anova_and_manova(run):
+    run(_ANOVA_DATA + "\ngen y2 = mod(_n*13, 7) + f")
+    for cmd in ("anova y g x, continuous(x)", "anova y g f, category(g)", "manova y y2 = g f, sequential",
+                "manova y y2 = g x, continuous(x)", "version 11: anova y g x, continuous(x)"):
+        run(f"capture {cmd}")
+        assert run.session.rc == 198, cmd
+    run("capture version 10: anova y g x, continuous(x)")
+    assert run.session.rc == 0 and run.session.e["df_m"] == 3
+
+
+def test_matrix_list_breaks_interaction_names(run):
+    run("matrix P = (1, 2 \\ 3, 4)\nmatrix colnames P = 1.f#c.x _cons\nmatrix rownames P = 1.abcdefgh#c.y b")
+    out = run("matrix list P")
+    assert ("            1.f#\n            c.x  _cons\n"
+            "1.abcdefgh#\n     c.y      1      2\n       b      3      4\n") in out
