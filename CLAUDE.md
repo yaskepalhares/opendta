@@ -7,7 +7,7 @@
 - Language: everything in the repository is in English: documentation, code comments, docstrings, code names and commit messages. Each documentation page (README, ROADMAP, docs/) has a Portuguese copy with the `.pt-BR.md` suffix and an **English | Português** selector at the top; when a page changes, update both. The interface is bilingual through src/opendta/i18n.py.
 - Error messages and output imitate Stata (in English); after an error message, OpenDTA adds its own explanation (core/hints.py, English or Portuguese following the interface language), turned off with `set hints off` in compare.py and in the format tests.
 - Undocumented details get a `VERIFY` mark in the code and a case in compat/do/.
-- Stata runs: ask for `do gerar_esperados.do` (no argument) in compat/. It runs only the cases with no log in compat/expected/ and deletes the older logs from compat/stata/, so that folder holds just the new round. After each run, copy every log in compat/stata/ to compat/expected/ unchanged, so that the next round has only new cases. Never ask for `all` or a prefix unless a reference must be redone.
+- Stata runs: ask for `do gerar_esperados.do` (no argument) in compat/. It runs only the cases with no log in compat/expected/ and deletes the older logs from compat/stata/, so that folder holds just the new round. After each run, copy every log in compat/stata/ to compat/expected/ unchanged, so that the next round has only new cases. Never ask for `all` or a prefix unless a reference must be redone. The user runs it, or, if the computer is linked and computer use is available, run it in Stata on their computer in the background. Read the logs yourself either way.
 - New commands keep the statistics apart from Stata: the computation goes in plain functions in src/opendta/core/ (or estimation/ for models) that take arrays and numbers and return results, with no Session, no reading of variables and no printing; the command module parses the syntax, reads the data, calls them, writes Stata's output and stores r()/e(). Example: core/epi.py and commands/epitab.py.
 - The plan for the commands still missing, block by block, with what to reuse, is docs/next-steps.md.
 - Before opening a PR: `pytest` passing and `python tools/compare.py` with no regressions.
@@ -20,17 +20,18 @@
 - Files on the user's computer (the Stata logs in `compat/stata/`, `progresso.md`): never ask the user to paste or attach them. In every new chat, call `device_request_folder_access` for `~/opendta`, find the file with `device_list_dir` and bring it in with `device_stage_files`. If the computer is not linked, say so and stop.
 - One block per session (two for a large block: implement, then check against Stata). Keep tool
   output short (`tools/compare.py --brief --show-diff`, `pytest -q` with `tail`); run the full
-  `pytest` and `compare.py` once at the end; wait for CI in a single call; merge documentation-only
+  `pytest` and `compare.py` once at the end, and again only if something failed, changed or looks doubtful; wait for CI in a single call; merge documentation-only
   PRs without waiting for CI. Details in docs/next-steps.md ("Keeping a session small").
 
 ## Working guidelines
 
-These bias toward caution over speed. For trivial tasks, use judgment.
+These bias toward caution in the code, not toward asking. For trivial tasks, use judgment.
 
 ### 1. Think before coding
 
-- State assumptions explicitly. If uncertain, ask.
-- If a request has more than one reading, present them; don't pick silently.
+- Decide and continue: take the most reasonable reading, and list the assumptions at the end of the step.
+- Ask only when the answer changes the result and is not in the code, the docs or the logs, or when the action cannot be undone.
+- Don't ask to confirm steps these rules already require (tests, comparison, updating both languages, copying logs, opening the PR). Do them and report the result.
 - If a simpler approach exists, say so. Push back when warranted.
 - If the manual does not settle how Stata behaves, say so: don't guess silently. Mark it `VERIFY` and add a compat/do/ case instead.
 

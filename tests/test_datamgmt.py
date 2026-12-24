@@ -250,6 +250,58 @@ def test_webuse_default_address(run):
     assert "https://example.org/data/" in run("webuse query")
 
 
+def test_webuse_downloads_with_user_agent(run, tmp_path, monkeypatch):
+    run(BASE + f'save "{tmp_path / "auto.dta"}", replace')
+    payload = (tmp_path / "auto.dta").read_bytes()
+    seen = {}
+
+    class Response:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+        def read(self):
+            return payload
+
+    def fake_urlopen(req, timeout=None, context=None):
+        seen["url"] = req.full_url
+        seen["user_agent"] = req.get_header("User-agent")
+        return Response()
+
+    monkeypatch.setattr("urllib.request.urlopen", fake_urlopen)
+    run("webuse set https://example.org/data")
+    run("webuse auto, clear")
+    assert seen["url"] == "https://example.org/data/auto.dta"
+    assert seen["user_agent"].startswith("OpenDTA/")
+    assert run.session.data.nobs == 6
+    assert run.session.data.filename == "https://example.org/data/auto.dta"
+
+
+def test_webuse_address_without_http(run):
+    # urllib refuses the address before connecting: still "not found", not a syntax error
+    run("webuse set www.example.org/data")
+    out = run("webuse auto, clear")
+    assert "file www.example.org/data/auto.dta not found" in out and "r(601)" in out
+
+
+def test_copy_downloads_with_user_agent(run, tmp_path, monkeypatch):
+    import io
+    seen = {}
+
+    def fake_urlopen(req, timeout=None, context=None):
+        seen["url"] = req.full_url
+        seen["user_agent"] = req.get_header("User-agent")
+        return io.BytesIO(b"data")
+
+    monkeypatch.setattr("urllib.request.urlopen", fake_urlopen)
+    run(f'copy "https://example.org/data/auto.dta" "{tmp_path / "auto.dta"}"')
+    assert seen["url"] == "https://example.org/data/auto.dta"
+    assert seen["user_agent"].startswith("OpenDTA/")
+    assert (tmp_path / "auto.dta").read_bytes() == b"data"
+
+
 # ---------------------------------------------------------------------------
 # ICD codes (public-domain CMS tables)
 # ---------------------------------------------------------------------------
