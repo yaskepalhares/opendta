@@ -29,8 +29,35 @@ def _persistent_mplconfig() -> None:
     os.environ["MPLCONFIGDIR"] = str(target)
 
 
+def _attach_windows_console() -> None:
+    """The Windows build is a GUI-subsystem executable (console=False, so opening it from
+    Explorer does not flash a terminal). When called from cmd or PowerShell (`opendta -b`
+    or `opendta --console`), attach to that terminal and give Python its stdin/stdout.
+    A stream that was redirected or piped is not None and stays as it is. The interface
+    never attaches: Windows ends every process of a terminal when its window is closed."""
+    if sys.platform != "win32" or not getattr(sys, "frozen", False):
+        return
+    if not sys.argv[1:] or not sys.argv[1].startswith("-"):
+        return
+    if None not in (sys.stdin, sys.stdout, sys.stderr):
+        return
+    import ctypes
+    try:
+        if not ctypes.windll.kernel32.AttachConsole(-1):   # ATTACH_PARENT_PROCESS
+            return
+        if sys.stdout is None:
+            sys.stdout = open("CONOUT$", "w", encoding="utf-8", errors="replace", buffering=1)
+        if sys.stderr is None:
+            sys.stderr = open("CONOUT$", "w", encoding="utf-8", errors="replace", buffering=1)
+        if sys.stdin is None:
+            sys.stdin = open("CONIN$", "r", encoding="utf-8", errors="replace")
+    except OSError:
+        pass
+
+
 if getattr(sys, "frozen", False):
     _persistent_mplconfig()
+    _attach_windows_console()
 
 from opendta.cli import main  # noqa: E402 - after MPLCONFIGDIR
 
