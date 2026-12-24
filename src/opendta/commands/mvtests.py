@@ -312,8 +312,9 @@ def cmd_manova(s: "Session", args: str) -> None:
     from ._util import touse
     from .summarize import weights
     p = parse_standard(args)
-    o = match_options(p.options, {"sequential": 3, "continuous": 4, "noconstant": 4, "partial": 4,
+    o = match_options(p.options, {"continuous": 4, "category": 3, "class": 5, "noconstant": 4,
                                   "dropemptycells": 4}) if p.options.strip() else {}
+    A._refuse_old_options(s, o)
     if p.exp is None:
         raise StataError(198, "invalid syntax")
     deps = numeric_names(s, p.varlist, 2)
@@ -340,8 +341,7 @@ def cmd_manova(s: "Session", args: str) -> None:
     for n_ in allvars:
         x = ds.get(n_).data[mask].astype(float)
         data[n_] = (x, sorted(set(x.tolist())))
-    sequential = bool(o.get("sequential"))
-    blocks = A._term_matrices(terms, data, sequential)
+    blocks = A._term_matrices(terms, data)
     one = np.ones((Y.shape[0], 1))
     Xfull = np.column_stack([one] + blocks)
     E, rank = _resid_sscp(Xfull, Y, ww)
@@ -364,15 +364,9 @@ def cmd_manova(s: "Session", args: str) -> None:
     lam_m = T.eig_ratio(E, Hm)
     res["model"] = (T.mv_statistics(lam_m, q, df_m, df_r), df_m, Hm)
     rows = [("Model", res["model"])]
-    prev_E, prev_rank = _resid_sscp(one, Y, ww)
     for k_, t_ in enumerate(terms):
-        if sequential:
-            Ek, rk = _resid_sscp(np.column_stack([one] + blocks[:k_ + 1]), Y, ww)
-            H, dfh = prev_E - Ek, rk - prev_rank
-            prev_E, prev_rank = Ek, rk
-        else:
-            Er, rk = _resid_sscp(np.column_stack([one] + [b for j, b in enumerate(blocks) if j != k_]), Y, ww)
-            H, dfh = Er - E, rank - rk
+        Er, rk = _resid_sscp(np.column_stack([one] + [b for j, b in enumerate(blocks) if j != k_]), Y, ww)
+        H, dfh = Er - E, rank - rk
         lam = T.eig_ratio(E, H) if dfh > 0 else np.zeros(0)
         rows.append((t_.name, (T.mv_statistics(lam, q, dfh, df_r) if dfh > 0 else [], dfh, H)))
     index = {id(t_): k_ for k_, t_ in enumerate(terms)}

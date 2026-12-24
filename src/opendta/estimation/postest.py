@@ -28,12 +28,18 @@ SYS = M.SYSMISS
 
 def replay(s: "Session", cmd: str, args: str) -> None:
     est = current(s)
-    if est.cmd != cmd or getattr(est, "mi", None):      # after mi estimate, only mi estimate redisplays
+    after_anova = cmd == "regress" and est.cmd == "anova"      # the regression behind it (compat 2020)
+    if est.cmd != cmd and not after_anova or getattr(est, "mi", None):      # after mi estimate, only mi estimate redisplays
         raise StataError(301, "last estimates not found")
     o = match_options(args.lstrip(", "), {"level": 1, "noheader": 6, "notable": 5}) \
         if args.strip(" ,") else {}
     lev = float(o["level"]) if o.get("level") else None
-    _display(s, est, level=lev, header=not o.get("noheader"), table=not o.get("notable"))
+    kw = {"level": lev, "header": not o.get("noheader"), "table": not o.get("notable")}
+    if after_anova:
+        from .regress import display_regress
+        display_regress(s, est, **kw)
+    else:
+        _display(s, est, **kw)
 
 
 def _display(s: "Session", est: Estimates, **kw) -> None:
@@ -408,17 +414,18 @@ def _coef_index(est: Estimates, s: "Session", name: str, eq: str = "") -> int:
 
 def _strip_marks(n: str) -> str:
     out = []
-    for p in n.split("#"):
+    for p in re.split(r"([#|])", n):
         p = re.sub(r"^(\d+)(?:b|o|bn)+\.", r"\1.", p)
         p = re.sub(r"^(?:o|co)\.", lambda m: "c." if m.group(0) == "co." else "", p)
         out.append(p)
     if len(out) == 1 and out[0].startswith("c."):
         out[0] = out[0][2:]    # c.x and x name the same plain continuous coefficient
-    return "#".join(out)
+    return "".join(out)
 
 
 def _same(a: str, b: str) -> bool:
-    return _strip_marks(a) == _strip_marks(b)
+    # 2.a|1.b after anova is also 2.a#1.b
+    return _strip_marks(a.replace("|", "#")) == _strip_marks(b.replace("|", "#"))
 
 
 class _Lin:
@@ -541,7 +548,7 @@ def _ctext(est: Estimates, coef: dict, r: float) -> str:
         v = coef[k]
         if v == 0:
             continue
-        nm = _strip_marks(est.names[k]) if not est.names[k].startswith("o.") else est.names[k]
+        nm = est.names[k]
         if est.eqnames and any(e not in ("", "_") for e in est.eqnames):
             nm = f"[{est.eqnames[k]}]{nm}"   # modelos ml: [y]x1 (compat 0506)
         a = abs(v)
@@ -653,6 +660,10 @@ def _split_parens(text: str) -> list[str]:
 
 def cmd_test(s: "Session", args: str) -> None:
     est = current(s)
+    if est.cmd == "anova":
+        from .anova import test_after_anova
+        if test_after_anova(s, est, args):
+            return
     head, comma, opts = args.partition(",")
     o = match_options(opts, {"accumulate": 3, "notest": 5, "mtest": 2, "coef": 4, "nosvyadjust": 5}) \
         if comma and opts.strip() else {}
@@ -671,6 +682,8 @@ def cmd_test(s: "Session", args: str) -> None:
     else:
         # test varlist: each coefficient = 0 (accepts factor variables and wildcards)
         exprs = _coef_names(s, est, text)
+        if not exprs:
+            raise StataError(111, f"{text} not found")      # compat 2020
     multi = est.eqnames and len(set(est.eqnames)) > 1
     if multi and not eqm and not text.startswith("(") and "=" not in text and not re.search(r"[-+*/\[]", text):
         # several equations: the variable in all equations in which it is estimated (VERIFY the
@@ -700,7 +713,7 @@ def _coef_names(s: "Session", est: Estimates, text: str) -> list[str]:
     """Coefficient names from a varlist (with factor variables)."""
     names = []
     for tok in text.split():
-        if re.match(r"^\d+\.\w+$", tok):
+        if re.match(r"^\d+\.\w+(#(\d+|c)\.\w+)*$", tok):
             names.append(tok)
             continue
         if "#" in tok or re.match(r"^[ibcLFDS]\w*\.", tok, re.I):

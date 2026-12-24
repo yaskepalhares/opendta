@@ -368,13 +368,33 @@ def _rss(X: np.ndarray, y: np.ndarray, w: np.ndarray) -> tuple[float, int]:
     return float(r @ r), int(np.linalg.matrix_rank(Xw))
 
 
+def _refuse_old_options(s: "Session", o: dict) -> None:
+    """continuous(), category() and class() exist only under version control (compat 2020)."""
+    for name, kind in (("continuous", "c. factor variable operator on your continuous"),
+                       ("category", "i. factor variable operator on your categorical"),
+                       ("class", "i. factor variable operator on your categorical")):
+        if name in o and s.version >= 11:
+            opt = f"{name}({o[name]})" if isinstance(o[name], str) else name
+            raise StataError(198, f"option {opt} not allowed\n    Option {opt} only allowed under version "
+                                  f"control with version < 11.  Or, use the {kind} variables.")
+
+
+def _row(out, label, ss, df, ms, F=None, pv=None) -> None:
+    out.write(f"{_abbrev(label, 24) if len(label) > 24 else label:>24} |", "text")
+    tail = f" {_g(ss):>10}{df:>11.0f}{_g(ms):>12}"
+    if F is not None:
+        tail += f"{F:>10.2f}{pv:>8.4f}" if F < SYS else f"{'.':>10}{'.':>8}"
+    out.write(tail + "\n", "result")
+
+
 def cmd_anova(s: "Session", args: str) -> None:
     from ..commands._util import touse
     from ..commands.summarize import weights
     p = parse_standard(args)
     o = match_options(p.options, {"partial": 4, "sequential": 3, "continuous": 4, "repeated": 6,
-                                  "noconstant": 4, "dropemptycells": 4, "category": 3,
+                                  "noconstant": 4, "dropemptycells": 4, "category": 3, "class": 5,
                                   "bse": 3, "bseunit": 4, "grouping": 3})
+    _refuse_old_options(s, o)
     sequential = bool(o.get("sequential"))
     body = p.varlist.replace("/", " / ")
     words = body.split()
@@ -501,12 +521,8 @@ def cmd_anova(s: "Session", args: str) -> None:
     sep = " " * (25 - dash) + "-" * dash + "+" + "-" * 52 + "\n"
     out.write(sep, "text")
 
-    def line(label, ss, df, ms, F=None, pv=None):
-        out.write(f"{_abbrev(label, 24) if len(label) > 24 else label:>24} |", "text")
-        tail = f" {_g(ss):>10}{df:>11.0f}{_g(ms):>12}"
-        if F is not None:
-            tail += f"{F:>10.2f}{pv:>8.4f}" if F < SYS else f"{'.':>10}{'.':>8}"
-        out.write(tail + "\n", "result")
+    def line(*cells):
+        _row(out, *cells)
 
     line("Model", mss, df_m, mss / df_m if df_m else SYS, F_m, p_m)
     out.write(f"{'':>24} |\n", "text")
@@ -586,6 +602,153 @@ def cmd_anova(s: "Session", args: str) -> None:
     est = getattr(s, "_estimates", None)
     if est is not None:
         est.cmd = "anova"
+        est.extra["anova"] = {"terms": terms, "data": data, "y": y, "w": ww, "rss": rss, "df_r": df_r,
+                              "blocks": _term_matrices(terms, data) if sequential else blocks,
+                              "ref_blocks": blocks if sequential else _term_matrices(terms, data, True)}
+        _nested_names(s, est, terms)
+
+
+def _nested_names(s: "Session", est, terms: list[_Term]) -> None:
+    """The names of a|b in e(b) and in the table of regress: 2.a|1.b, and 2.a|1.b#1.c for
+    a|b|c (compat 2020)."""
+    nested = {tuple(t_.variables): len(t_.comps) for t_ in terms if t_.nest}
+
+    def renamed(name: str) -> str:
+        parts = name.split("#")
+        k = nested.get(tuple(p_.rpartition(".")[2] for p_ in parts))
+        return name if k is None else "#".join(parts[:k]) + "|" + "#".join(parts[k:])
+
+    if not nested:
+        return
+    est.names = [renamed(n) for n in est.names]
+    for row in est.rows:
+        row.label, row.name = renamed(row.label), renamed(row.name)
+    s.e["b"].colnames = list(est.names)
+    s.e["V"].rownames, s.e["V"].colnames = list(est.names), list(est.names)
+
+
+# ---------------------------------------------------------------------------
+# test after anova ([R] anova postestimation)
+# ---------------------------------------------------------------------------
+
+def test_after_anova(s: "Session", est, args: str) -> bool:
+    """test term [term ...] [/ term [term ...]], test, showorder and test, test(matname).
+    False when the command is one of the usual tests of coefficients."""
+    head, _, opts = args.partition(",")
+    m = est.extra["anova"]
+    if opts.strip():
+        if re.match(r"\s*symb", opts) or not head.strip() and re.search(r"\b(mtest|matvlc)\b", opts) \
+                and re.search(r"\btest\(", opts):
+            raise StataError(198, f"option {opts.strip()} is not available yet in test after anova")   # OpenDTA
+        if head.strip():
+            return False
+        o = match_options(opts, {"showorder": 5, "test": 4})
+        if len(o) > 1:
+            raise StataError(198, "option showorder not allowed")
+        if "showorder" in o:
+            from ..commands.mvtests import _design_order
+            s.output.write("\n Order of columns in the design matrix\n", "text")
+            for i, lab in enumerate(_design_order(m["terms"], m["data"]), start=1):
+                s.output.write(f"{i:>7}: {lab}\n", "text")
+        elif isinstance(o["test"], str):
+            _test_matrix(s, est, o["test"].strip())
+        else:
+            raise StataError(198, "option test not allowed")
+        return True
+    if not head.strip() or "=" in head:
+        return False
+    sides = [[_model_term(s, m["terms"], tok) for tok in side.split()] for side in head.split("/")]
+    if len(sides) == 1 and None in sides[0]:
+        return False
+    if len(sides) > 2 or not all(sides):
+        raise StataError(198, "invalid syntax")
+    if any(None in side for side in sides):
+        raise StataError(147, "term not in model")
+    _test_terms(s, m, sides)
+    return True
+
+
+def _model_term(s: "Session", terms: list[_Term], tok: str) -> int | None:
+    """Position in the model of a term as typed; the order of the variables does not matter, and
+    g#h also finds h|g. A continuous variable needs its c. (compat 2020)."""
+    try:
+        key = sorted(_comp(s, p_, set()) for p_ in re.split(r"[|#]", tok))
+    except StataError:
+        return None
+    for k, t_ in enumerate(terms):
+        if sorted(t_.comps + [(v, False) for v in t_.nest]) == key:
+            return k
+    return None
+
+
+def joint_ss(blocks: list[np.ndarray], tested: list[int], y: np.ndarray, w: np.ndarray) -> tuple[float, int]:
+    """Partial SS and df of several terms together: the projection of y on their columns, net of
+    the other terms (more exact than the difference of two residual SS)."""
+    sw = np.sqrt(w)[:, None]
+    rest = np.column_stack([sw] + [b * sw for k, b in enumerate(blocks) if k not in tested])
+    cols = np.column_stack([blocks[k] * sw for k in sorted(set(tested))])
+    u, d, _ = np.linalg.svd(rest, full_matrices=False)
+    u = u[:, d > d[0] * 1e-10]
+    net = cols - u @ (u.T @ cols)
+    net -= u @ (u.T @ net)
+    v, d, _ = np.linalg.svd(net, full_matrices=False)
+    v = v[:, d > np.linalg.norm(cols) * 1e-10]
+    return float(np.sum((v.T @ (y * sw[:, 0])) ** 2)), v.shape[1]
+
+
+def _hypothesis(m: dict, tested: list[int]) -> tuple[float, int]:
+    """SS and df of the terms: one term is its partial SS. Several leave the model together, in
+    the coding of regress except for the interactions that contain all their variables and
+    others, which keep the sum-to-zero coding (from the output of test, symbolic; compat 2020)."""
+    blocks = m["blocks"]
+    if len(set(tested)) > 1:
+        used = {v for k in tested for v in m["terms"][k].variables}
+        blocks = [b if used < set(t_.variables) else r
+                  for t_, b, r in zip(m["terms"], blocks, m["ref_blocks"])]
+    return joint_ss(blocks, tested, m["y"], m["w"])
+
+
+def _label_lines(terms: list[_Term], width: int = 24) -> list[str]:
+    """The terms as the Source column of test shows them: variables cut to 11 characters, lines
+    of up to 24 that break after a #, a | or a space (compat 2020)."""
+    label = " ".join(re.sub(r"[^#|]+", lambda v: _abbrev(v.group(), 11), t_.name) for t_ in terms)
+    lines = [""]
+    for piece in re.findall(r"[^#| ]+[#| ]?", label):
+        if lines[-1] and len(lines[-1]) + len(piece) > width:
+            lines.append("")
+        lines[-1] += piece
+    return [ln.rstrip() for ln in lines]
+
+
+def _test_terms(s: "Session", m: dict, sides: list[list[int]]) -> None:
+    ss, df = _hypothesis(m, sides[0])
+    ess, edf, err = m["rss"], m["df_r"], ["Residual"]
+    if len(sides) == 2:
+        ess, edf = _hypothesis(m, sides[1])
+        err = _label_lines([m["terms"][k] for k in sides[1]])
+    label = _label_lines([m["terms"][k] for k in sides[0]])
+    ms, ems = ss / df if df > 0 else SYS, ess / edf if edf > 0 else SYS
+    F = ms / ems if ms < SYS and 0 < ems < SYS else SYS
+    p = float(st.f.sf(F, df, edf)) if F < SYS else SYS
+    out = s.output
+    dash = max(11, *(len(ln) + 1 for ln in label + err))
+    out.write(f"\n{'Source':>24} | Partial SS         df         MS        F    Prob>F\n", "text")
+    out.write(" " * (25 - dash) + "-" * dash + "+" + "-" * 52 + "\n", "text")
+    for lines, cells in ((label, (ss, df, ms, F, p)), (err, (ess, edf, ems))):
+        for ln in lines[:-1]:
+            out.write(f"{ln:>24} |\n", "text")
+        _row(out, lines[-1], *cells)
+    s.r = {"F": F, "df_r": float(edf), "rss": ess, "df": float(df), "ss": ss}
+
+
+def _test_matrix(s: "Session", est, name: str) -> None:
+    from ..commands.matrix import get_matrix
+    from .postest import _wald
+    A = get_matrix(s, name).data
+    if A.shape[1] != len(est.b):
+        raise StataError(503, "conformability error")
+    _wald(s, est, [({j: float(v) for j, v in enumerate(row) if v}, 0.0) for row in A])
+    s.output.write("\n", "text")
 
 
 def _cells(data: dict, names: list[str]) -> np.ndarray:

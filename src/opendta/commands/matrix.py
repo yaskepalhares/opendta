@@ -26,6 +26,7 @@ import numpy as np
 from ..core import missing as M
 from ..core.errors import StataError
 from ..core.formats import format_value, parse_format
+from ..lang.functions import _abbrev
 from ..lang.syntax import match_options
 from .registry import command
 
@@ -571,6 +572,11 @@ def matrix_element(s: "Session", name: str, i: float, j: float) -> float:
 # matrix list
 # ---------------------------------------------------------------------------
 
+def _name_pieces(name: str) -> list[str]:
+    """1b.a#c.x as matrix list breaks it, after each # or |, with pieces of up to 12 characters."""
+    return [_abbrev(q.rstrip("#|"), 12) + q[len(q.rstrip("#|")):] for q in re.findall(r"[^#|]+[#|]?", name)]
+
+
 def list_matrix(s: "Session", title: str, mat: Matrix, fmt: str = "%10.0g",
                 *, names: bool = True, header: bool = True, show_title: str = "") -> None:
     out = s.output
@@ -585,18 +591,22 @@ def list_matrix(s: "Session", title: str, mat: Matrix, fmt: str = "%10.0g",
     rlab = ([f"{q}:{n}" for q, n in zip(mat.roweq, mat.rownames)] if _has_eqs(mat.roweq)
             else list(mat.rownames))
     ceqs = [f"{q}:" for q in mat.coleq] if names and _has_eqs(mat.coleq) else []
-    rw = max([len(n) for n in rlab] + [0]) if names else 0
+    # without equations, an interaction of 12 characters or more takes one line per variable; the
+    # pieces before the last stick out of the column (compat 2020)
+    rpieces = [[n] if _has_eqs(mat.roweq) or len(n) < 12 else _name_pieces(n) for n in rlab]
+    rw = max([len(p[-1]) for p in rpieces] + [len(q) - 3 for p in rpieces for q in p[:-1]] + [0]) \
+        if names else 0
     shown = [cells[i][j] for i in range(mat.rows) for j in range(mat.cols) if not sym or i >= j]
-    # names with operators (1b.k, L.x) take two lines: "1b." above "k"
-    split = names and any("." in c for c in mat.colnames)
-    if split:
-        heads = [(c[: c.rfind(".") + 1], c[c.rfind(".") + 1:]) if "." in c else ("", c)
-                 for c in mat.colnames]
-    else:
-        heads = [("", c) for c in mat.colnames]
+    # names with operators (1b.k, L.x) take two lines: "1b." above "k"; interactions, one line per
+    # variable: "1b.f#" above "c.x" (compat 2020)
+    heads = [_name_pieces(c) if re.search(r"[#|]", c)
+             else [c[: c.rfind(".") + 1], _abbrev(c[c.rfind(".") + 1:], 12)] if "." in c
+             else [_abbrev(c, 12)] for c in mat.colnames] if names else []
+    depth = max([len(h) for h in heads] + [1])
+    heads = [[""] * (depth - len(h)) + h for h in heads]
     # all columns as wide as the largest value or name (observed in Stata 14,
     # compat/expected/0203_matrix.log)
-    w_all = max([max(len(a), len(b)) for a, b in heads] if names else [0])
+    w_all = max([len(q) for h in heads for q in h] + [0])
     w_all = max([w_all] + [len(q) for q in ceqs])          # "a:" counts with its colon (compat 1910)
     w_all = max([w_all] + [len(c) for c in shown])
     widths = [w_all] * mat.cols
@@ -609,14 +619,17 @@ def list_matrix(s: "Session", title: str, mat: Matrix, fmt: str = "%10.0g",
             # like the operator part, the equation sits one column to the right
             line = " " * (rw + 1) + "".join("  " + q.rjust(w) for q, w in zip(ceqs, widths))
             out.write(line.rstrip() + "\n", "text")
-        if split:
+        for k in range(depth - 1):
             # the operator part sits one column to the right (compat 0502)
-            line = " " * (rw + 1) + "".join("  " + a.rjust(w) for (a, _), w in zip(heads, widths))
+            line = " " * (rw + 1) + "".join("  " + h[k].rjust(w) for h, w in zip(heads, widths))
             out.write(line.rstrip() + "\n", "text")
-        line = " " * rw + "".join("  " + b.rjust(w) for (_, b), w in zip(heads, widths))
+        line = " " * rw + "".join("  " + h[-1].rjust(w) for h, w in zip(heads, widths))
         out.write(line + "\n", "text")
     for i in range(mat.rows):
-        out.write((rlab[i].rjust(rw) if names else ""), "text")
+        if names:
+            for q in rpieces[i][:-1]:
+                out.write(q.rjust(rw + 1) + "\n", "text")
+            out.write(rpieces[i][-1].rjust(rw), "text")
         last = i + 1 if sym else mat.cols
         out.write("".join("  " + cells[i][j].rjust(widths[j]) for j in range(last)) + "\n", "result")
 
