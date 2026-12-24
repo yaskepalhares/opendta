@@ -57,7 +57,7 @@ def block_from_text(pr, name: str, text: str, constant: bool = True) -> Block:
     mask = pr.smp.mask
     with fvars.caching():
         terms = fvars.expand_fv(ds, text) if text.strip() else []
-        cols = fvars.build_design(ds, terms, mask, constant=constant)
+        cols = fvars.build_design(ds, terms, mask)
     notes = fvars.drop_collinear(cols, constant, pr.w)
     free = [c.values for c in cols if c.values is not None]
     n = pr.smp.n

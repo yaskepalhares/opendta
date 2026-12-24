@@ -381,8 +381,7 @@ def _level_text(lv: float) -> str:
     return f"{int(lv)}" if lv == int(lv) else f"{lv:g}"
 
 
-def build_design(ds: "Dataset", terms: list[Term], mask: np.ndarray, *,
-                 constant: bool = True) -> list[Column]:
+def build_design(ds: "Dataset", terms: list[Term], mask: np.ndarray) -> list[Column]:
     """Columns in sample `mask`, in Stata's order, with bases marked."""
     present = {t.key() for t in terms}
     cols: list[Column] = []
@@ -405,8 +404,7 @@ def build_design(ds: "Dataset", terms: list[Term], mask: np.ndarray, *,
                 for sub in itertools.combinations(at_base, r_):
                     rest = [t.comps[k] for k in range(len(t.comps)) if k not in sub]
                     if not rest:
-                        if constant or len(t.comps) == 1:
-                            is_base = True
+                        is_base = True      # also with noconstant (compat 2019)
                     elif Term(rest).key() in present:
                         is_base = True
                     if is_base:
@@ -472,12 +470,14 @@ def drop_collinear(cols: list[Column], constant: bool, w: np.ndarray | None = No
     """Marks collinear columns as omitted; returns the names for the
     "omitted because of collinearity" notes.
 
-    Sweeps the cross-products matrix (centered, if there is a constant) like
-    Stata's invsym(), which chooses the columns "to minimize roundoff
-    error": at each step, the largest remaining diagonal element.
-    With x3 = 2*x1, Stata omits x1 (compat 0501). VERIFY the general rule
-    and the tolerance. With `sequential` the columns are swept in the order given, so the later
-    one of a collinear set is omitted (_rmcoll, compat 1801)."""
+    Sweeps the cross-products matrix (centered, if there is a constant) and omits the columns that
+    the ones already swept reproduce. The order of the sweep (compat 2019):
+    - with factor variables or interactions, the columns in the order given, those of terms with
+      fewer variables first: c.x#i.g c.x#i.f omits 2.f#c.x, and c.x#i.g#i.f c.x#i.h omits
+      3.g#2.f#c.x. With `sequential` this also holds without them (_rmcoll, compat 1801);
+    - otherwise like Stata's invsym(), which chooses the columns "to minimize roundoff error": at
+      each step, the largest remaining diagonal element. With x3 = 2*x1, Stata omits x1
+      (compat 0501). VERIFY the ties and the tolerance."""
     notes: list[str] = []
     live = [c for c in cols if not c.base and not c.omitted and c.values is not None]
     if not live:
@@ -492,11 +492,13 @@ def drop_collinear(cols: list[Column], constant: bool, w: np.ndarray | None = No
     orig = np.diag(A).copy()
     done = np.zeros(k, dtype=bool)
     dropped = np.zeros(k, dtype=bool)
+    size = [c.name.count("#") for c in live]
+    sequential = sequential or any(c.cell or "#" in c.name for c in cols)
     for _ in range(k):
         cand = [j for j in range(k) if not done[j]]
         if not cand:
             break
-        j = cand[0] if sequential else max(cand, key=lambda q: A[q, q])
+        j = min(cand, key=lambda q: size[q]) if sequential else max(cand, key=lambda q: A[q, q])
         d = A[j, j]
         done[j] = True
         if d <= tol * max(orig[j], 1e-300) or orig[j] <= 0:
@@ -520,13 +522,13 @@ def drop_collinear(cols: list[Column], constant: bool, w: np.ndarray | None = No
 
 
 def omitted_name(name: str) -> str:
-    """'x' -> 'o.x'; '2.g' -> '2o.g'; '2.g#c.x' -> '2o.g#co.x'."""
+    """'x' -> 'o.x'; '2.g' -> '2o.g'; '2.g#c.x' -> '2o.g#co.x'; '1b.g#2.f' -> '1b.g#2o.f'."""
     parts = []
     for p in name.split("#"):
         m = re.match(r"^(\d+(?:\.\d+)?)(b?)(\w*)\.(.+)$", p)
         if m and not p.startswith("c."):
-            parts.append(f"{m.group(1)}{m.group(2) or ''}o{m.group(3)}.{m.group(4)}"
-                         if "o" not in m.group(2) else p)
+            # the base level keeps its mark: 1b.g#2o.f (compat 2019)
+            parts.append(p if m.group(2) else f"{m.group(1)}o{m.group(3)}.{m.group(4)}")
         elif p.startswith("c."):
             parts.append("co." + p[2:])
         else:

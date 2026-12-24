@@ -83,8 +83,8 @@ def cmd_xtivreg(s: "Session", args: str) -> None:
     mask = L.smp.mask
     endog_terms = fvars.expand_fv(ds, endog_txt)
     inst_terms = fvars.expand_fv(ds, inst_txt)
-    endog_cols = [c for c in fvars.build_design(ds, endog_terms, mask, constant=False) if c.values is not None]
-    inst_cols = [c for c in fvars.build_design(ds, inst_terms, mask, constant=False) if c.values is not None]
+    endog_cols = [c for c in fvars.build_design(ds, endog_terms, mask) if c.values is not None]
+    inst_cols = [c for c in fvars.build_design(ds, inst_terms, mask) if c.values is not None]
     ex_cols = L.est_cols
     Xn = endog_cols
     X = np.column_stack([c.values for c in Xn + ex_cols])
@@ -356,7 +356,7 @@ def cmd_xthtaylor(s: "Session", args: str) -> None:
         txt = str(o.get(key) or "").strip()
         if not txt:
             return None
-        got = [c.name for c in fvars.build_design(ds, fvars.expand_fv(ds, txt), L.smp.mask, constant=False)
+        got = [c.name for c in fvars.build_design(ds, fvars.expand_fv(ds, txt), L.smp.mask)
                if c.values is not None]
         bad = [g for g in got if g not in names]
         if bad:

@@ -143,7 +143,7 @@ class Sample:
         if n == 0:
             raise StataError(2000, "no observations")
         self.y = fvars.comp_values(ds, self.depcomp)[mask] if need_dep else None
-        self.cols = fvars.build_design(ds, self.terms, mask, constant=self.constant)
+        self.cols = fvars.build_design(ds, self.terms, mask)
         self.n = int(mask.sum())
 
     def weights_for_fit(self) -> tuple[np.ndarray, float]:

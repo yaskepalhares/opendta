@@ -250,7 +250,7 @@ def cmd_rmcoll(s: "Session", args: str) -> None:
     mask = touse(s, p) & ~fvars.term_missing(ds, terms)
     w, _, mask = weights(s, p, mask, ("fweight", "aweight", "iweight", "pweight"))
     constant = not o.get("noconstant")
-    cols = fvars.build_design(ds, terms, mask, constant=constant)
+    cols = fvars.build_design(ds, terms, mask)
     notes: dict[int, str] = {}
     for k, c in enumerate(cols):
         if c.values is not None and not np.any(c.values):
