@@ -499,7 +499,7 @@ def _design(s, stx, tvar, tmv, noc):
     ds = s.data
     with fvars.caching():
         terms = fvars.expand_fv(ds, tmv) if tmv.strip() else []
-        cols = fvars.build_design(ds, terms, stx.mask, constant=not noc)
+        cols = fvars.build_design(ds, terms, stx.mask)
     fvars.drop_collinear(cols, not noc, stx.w)
     free = [c.values for c in cols if c.values is not None]
     parts = free + ([np.ones(stx.n)] if not noc else [])

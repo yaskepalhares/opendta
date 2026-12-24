@@ -367,7 +367,7 @@ def cmd_arch(s: "Session", args: str) -> None:
     Z = None
     if het_vars:
         hmask = smp.mask
-        cols = fvars.build_design(s.data, fvars.expand_fv(s.data, " ".join(het_vars)), hmask, constant=True)
+        cols = fvars.build_design(s.data, fvars.expand_fv(s.data, " ".join(het_vars)), hmask)
         Z = np.column_stack([c_.values for c_ in cols if c_.values is not None])[order]
         spec.nhet = Z.shape[1]
     spec.condobs = int(float(o["condobs"])) if isinstance(o.get("condobs"), str) else 0

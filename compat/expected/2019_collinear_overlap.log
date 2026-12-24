@@ -1,0 +1,1098 @@
+---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+      name:  <unnamed>
+       log:  /Users/yaskepalhares/opendta/.claude/worktrees/distracted-goodall-f6d8ce/compat/stata/2019_collinear_overlap.log
+  log type:  text
+ opened on:  24 Dec 2026, 17:48:43
+
+. * Columns omitted as collinear when interactions overlap without their main effects ([U] 11.4.3,
+. * [R] regress), and the partial sums of squares of anova and manova that depend on them.
+. * Data of case 2018.
+. version 14
+
+. clear
+
+. set seed 2018
+
+. set obs 60
+number of observations (_N) was 0, now 60
+
+. gen g = 1 + mod(_n * 7, 3)
+
+. gen f = 1 + mod(int(_n / 2), 2)
+
+. gen x = round(10 * runiform() + g, .1)
+
+. gen z = round(5 * runiform(), .1)
+
+. gen e = round(2 * invnormal(runiform()), .01)
+
+. gen y = 10 + .8 * x - .5 * x * (f == 2) + 1.5 * (g == 2) + z + e
+
+. gen h = 1 + (mod(_n * 5, 13) > 6)
+
+. gen w = 1 + mod(_n, 4)
+
+. replace y = . in 58
+(1 real change made, 1 to missing)
+
+. gen x2 = 2 * x
+
+. gen d2 = g == 2
+
+. gen y2 = 5 + .4 * x * f - z + round(invnormal(runiform()), .01)
+
+. gen u = 1 + (runiform() > .4) + (runiform() > .6)
+
+. gen byte yb = y > 12 + z
+
+. capture program drop kept
+
+. program kept
+  1.   local names : colfullnames e(b)
+  2.   foreach n of local names {
+  3.     display "`n'"
+  4.   }
+  5. end
+
+. 
+. display "=== regress: two interactions with the same factor"
+=== regress: two interactions with the same factor
+
+. regress y c.x#i.g c.x#i.f
+note: 2.f#c.x omitted because of collinearity
+
+      Source |       SS           df       MS      Number of obs   =        59
+-------------+----------------------------------   F(4, 54)        =     20.26
+       Model |  546.272878         4  136.568219   Prob > F        =    0.0000
+    Residual |  364.083496        54  6.74228696   R-squared       =    0.6001
+-------------+----------------------------------   Adj R-squared   =    0.5704
+       Total |  910.356373        58  15.6957995   Root MSE        =    2.5966
+
+------------------------------------------------------------------------------
+           y |      Coef.   Std. Err.      t    P>|t|     [95% Conf. Interval]
+-------------+----------------------------------------------------------------
+       g#c.x |
+          1  |   .2343328   .1333465     1.76   0.085    -.0330108    .5016764
+          2  |   .3788495   .1354953     2.80   0.007     .1071977    .6505012
+          3  |   .2492284   .1235581     2.02   0.049     .0015093    .4969475
+             |
+       f#c.x |
+          1  |   .6343357   .0879805     7.21   0.000     .4579453     .810726
+          2  |          0  (omitted)
+             |
+       _cons |   12.96598   .8519155    15.22   0.000     11.25799    14.67396
+------------------------------------------------------------------------------
+
+. quietly regress y i.g#i.f i.g#i.h
+
+. kept
+1b.g#1b.f
+1b.g#2.f
+2.g#1b.f
+2.g#2.f
+3.g#1b.f
+3.g#2.f
+1b.g#1b.h
+1b.g#2.h
+2.g#1b.h
+2o.g#2o.h
+3.g#1b.h
+3o.g#2o.h
+_cons
+
+. quietly regress y c.x#i.f c.x#i.g
+
+. kept
+1b.f#c.x
+2.f#c.x
+1b.g#c.x
+2.g#c.x
+3o.g#co.x
+_cons
+
+. quietly regress y i.g#i.h i.g#i.f
+
+. kept
+1b.g#1b.h
+1b.g#2.h
+2.g#1b.h
+2.g#2.h
+3.g#1b.h
+3.g#2.h
+1b.g#1b.f
+1b.g#2.f
+2.g#1b.f
+2o.g#2o.f
+3.g#1b.f
+3o.g#2o.f
+_cons
+
+. quietly regress y i.f#i.g i.h#i.g
+
+. kept
+1b.f#1b.g
+1b.f#2.g
+1b.f#3.g
+2.f#1b.g
+2.f#2.g
+2.f#3.g
+1b.h#1b.g
+1b.h#2.g
+1b.h#3.g
+2.h#1b.g
+2o.h#2o.g
+2o.h#3o.g
+_cons
+
+. quietly regress y i.g#i.f i.f#i.h i.g#i.h
+
+. kept
+1b.g#1b.f
+1b.g#2.f
+2.g#1b.f
+2.g#2.f
+3.g#1b.f
+3.g#2.f
+1b.f#1b.h
+1b.f#2.h
+2.f#1b.h
+2o.f#2o.h
+1b.g#1b.h
+1b.g#2.h
+2.g#1b.h
+2o.g#2o.h
+3o.g#1b.h
+3o.g#2o.h
+_cons
+
+. quietly regress y i.g#i.f i.w#i.h
+
+. kept
+1b.g#1b.f
+1b.g#2.f
+2.g#1b.f
+2.g#2.f
+3.g#1b.f
+3.g#2.f
+1b.w#1b.h
+1b.w#2.h
+2.w#1b.h
+2.w#2.h
+3.w#1b.h
+3.w#2.h
+4.w#1b.h
+4o.w#2o.h
+_cons
+
+. quietly regress y i.f#i.g c.x#i.g c.x#i.f
+
+. kept
+1b.f#1b.g
+1b.f#2.g
+1b.f#3.g
+2.f#1b.g
+2.f#2.g
+2.f#3.g
+1b.g#c.x
+2.g#c.x
+3.g#c.x
+1b.f#c.x
+2o.f#co.x
+_cons
+
+. quietly regress y ib2.g#i.f ib2.g#i.h
+
+. kept
+1.g#1b.f
+1.g#2.f
+2b.g#1b.f
+2b.g#2.f
+3.g#1b.f
+3.g#2.f
+1.g#1b.h
+1o.g#2o.h
+2b.g#1b.h
+2b.g#2.h
+3.g#1b.h
+3o.g#2o.h
+_cons
+
+. quietly regress y c.x#ib2.g c.x#ib2.f
+
+. kept
+1.g#c.x
+2b.g#c.x
+3.g#c.x
+1.f#c.x
+2b.f#co.x
+_cons
+
+. display "=== terms with fewer variables first"
+=== terms with fewer variables first
+
+. quietly regress y c.x#i.g#i.f c.x#i.h
+
+. kept
+1b.g#1b.f#c.x
+1b.g#2.f#c.x
+2.g#1b.f#c.x
+2.g#2.f#c.x
+3.g#1b.f#c.x
+3o.g#2o.f#co.x
+1b.h#c.x
+2.h#c.x
+_cons
+
+. quietly regress y i.g#i.f#i.u i.f#i.h
+
+. kept
+1b.g#1b.f#1b.u
+1b.g#1b.f#2.u
+1b.g#1b.f#3.u
+1b.g#2.f#1b.u
+1b.g#2.f#2.u
+1b.g#2.f#3.u
+2.g#1b.f#1b.u
+2.g#1b.f#2.u
+2.g#1b.f#3.u
+2.g#2.f#1b.u
+2.g#2.f#2.u
+2.g#2.f#3.u
+3.g#1b.f#1b.u
+3.g#1b.f#2.u
+3.g#1b.f#3.u
+3.g#2.f#1b.u
+3.g#2.f#2.u
+3o.g#2o.f#3o.u
+1b.f#1b.h
+1b.f#2.h
+2.f#1b.h
+2.f#2.h
+_cons
+
+. quietly regress y c.x#i.g x2
+
+. kept
+1b.g#c.x
+2.g#c.x
+3o.g#co.x
+x2
+_cons
+
+. quietly regress y c.x#i.g#i.f c.x#i.g#i.h
+
+. kept
+1b.g#1b.f#c.x
+1b.g#2.f#c.x
+2.g#1b.f#c.x
+2.g#2.f#c.x
+3.g#1b.f#c.x
+3.g#2.f#c.x
+1b.g#1b.h#c.x
+1b.g#2o.h#co.x
+2.g#1b.h#c.x
+2o.g#2o.h#co.x
+3.g#1b.h#c.x
+3o.g#2o.h#co.x
+_cons
+
+. display "=== factor variables and copies of a variable"
+=== factor variables and copies of a variable
+
+. quietly regress y i.g x x2
+
+. kept
+1b.g
+2.g
+3.g
+x
+o.x2
+_cons
+
+. quietly regress y i.g d2
+
+. kept
+1b.g
+2.g
+3.g
+o.d2
+_cons
+
+. quietly regress y d2 i.g
+
+. kept
+d2
+1b.g
+2o.g
+3.g
+_cons
+
+. quietly regress y x x2
+
+. kept
+o.x
+x2
+_cons
+
+. quietly regress y c.x#c.z c.x2#c.z
+
+. kept
+c.x#c.z
+co.x2#co.z
+_cons
+
+. display "=== noconstant, weights, sample"
+=== noconstant, weights, sample
+
+. quietly regress y i.g#i.f i.g#i.h, noconstant
+
+. kept
+1b.g#1b.f
+1b.g#2.f
+2.g#1b.f
+2.g#2.f
+3.g#1b.f
+3.g#2.f
+1b.g#1b.h
+1b.g#2.h
+2.g#1b.h
+2o.g#2o.h
+3.g#1b.h
+3o.g#2o.h
+
+. quietly regress y i.f#i.g i.f#i.h, noconstant
+
+. kept
+1b.f#1b.g
+1b.f#2.g
+1b.f#3.g
+2.f#1b.g
+2.f#2.g
+2.f#3.g
+1b.f#1b.h
+1b.f#2.h
+2.f#1b.h
+2o.f#2o.h
+
+. quietly regress y i.g#i.f, noconstant
+
+. kept
+1b.g#1b.f
+1b.g#2.f
+2.g#1b.f
+2.g#2.f
+3.g#1b.f
+3.g#2.f
+
+. quietly regress y c.x#i.g c.x#i.f, noconstant
+
+. kept
+1b.g#c.x
+2.g#c.x
+3.g#c.x
+1b.f#c.x
+2o.f#co.x
+
+. quietly regress y i.g#i.f i.g#i.h [fweight=w]
+
+. kept
+1b.g#1b.f
+1b.g#2.f
+2.g#1b.f
+2.g#2.f
+3.g#1b.f
+3.g#2.f
+1b.g#1b.h
+1b.g#2.h
+2.g#1b.h
+2o.g#2o.h
+3.g#1b.h
+3o.g#2o.h
+_cons
+
+. quietly regress y i.g#i.f i.g#i.h if !(g == 2 & f == 1)
+
+. kept
+1b.g#1b.f
+1b.g#2.f
+2o.g#1b.f
+2.g#2.f
+3.g#1b.f
+3.g#2.f
+1b.g#1b.h
+1b.g#2.h
+2.g#1b.h
+2o.g#2o.h
+3.g#1b.h
+3o.g#2o.h
+_cons
+
+. display "=== other commands"
+=== other commands
+
+. quietly logit yb c.x#i.g c.x#i.f
+
+. kept
+yb:1b.g#c.x
+yb:2.g#c.x
+yb:3.g#c.x
+yb:1b.f#c.x
+yb:2o.f#co.x
+yb:_cons
+
+. quietly poisson y i.g#i.f i.g#i.h
+
+. kept
+y:1b.g#1b.f
+y:1b.g#2.f
+y:2.g#1b.f
+y:2.g#2.f
+y:3.g#1b.f
+y:3.g#2.f
+y:1b.g#1b.h
+y:1b.g#2.h
+y:2.g#1b.h
+y:2o.g#2o.h
+y:3.g#1b.h
+y:3o.g#2o.h
+y:_cons
+
+. quietly areg y c.x#i.f c.x#i.g, absorb(u)
+
+. kept
+1b.f#c.x
+2.f#c.x
+1b.g#c.x
+2.g#c.x
+3o.g#co.x
+_cons
+
+. _rmcoll c.x#i.g c.x#i.f, expand
+note: 2.f#c.x omitted because of collinearity
+
+. display "`r(varlist)'"
+1b.g#c.x 2.g#c.x 3.g#c.x 1b.f#c.x 2o.f#co.x
+
+. _rmcoll c.x#i.g#i.f c.x#i.h, expand
+note: 3.g#2.f#c.x omitted because of collinearity
+
+. display "`r(varlist)'"
+1b.g#1b.f#c.x 1b.g#2.f#c.x 2.g#1b.f#c.x 2.g#2.f#c.x 3.g#1b.f#c.x 3o.g#2o.f#co.x 1b.h#c.x 2.h#c.x
+
+. display "=== anova: overlapping terms"
+=== anova: overlapping terms
+
+. anova y c.x#g c.x#f
+
+                         Number of obs =         59    R-squared     =  0.6001
+                         Root MSE      =    2.59659    Adj R-squared =  0.5704
+
+                  Source | Partial SS         df         MS        F    Prob>F
+              -----------+----------------------------------------------------
+                   Model |  546.27288          4   136.56822     20.26  0.0000
+                         |
+                     g#x |  53.048244          3   17.682748      2.62  0.0599
+                     f#x |  350.48737          1   350.48737     51.98  0.0000
+                         |
+                Residual |   364.0835         54    6.742287  
+              -----------+----------------------------------------------------
+                   Total |  910.35637         58     15.6958  
+
+. anova y c.x#f c.x#g
+
+                         Number of obs =         59    R-squared     =  0.6001
+                         Root MSE      =    2.59659    Adj R-squared =  0.5704
+
+                  Source | Partial SS         df         MS        F    Prob>F
+              -----------+----------------------------------------------------
+                   Model |  546.27288          4   136.56822     20.26  0.0000
+                         |
+                     f#x |  500.09791          2   250.04896     37.09  0.0000
+                     g#x |  14.186119          2   7.0930595      1.05  0.3563
+                         |
+                Residual |   364.0835         54    6.742287  
+              -----------+----------------------------------------------------
+                   Total |  910.35637         58     15.6958  
+
+. anova y g#f g#h
+
+                         Number of obs =         59    R-squared     =  0.3547
+                         Root MSE      =    3.42761    Adj R-squared =  0.2515
+
+                  Source | Partial SS         df         MS        F    Prob>F
+              -----------+----------------------------------------------------
+                   Model |  322.93116          8   40.366395      3.44  0.0032
+                         |
+                     g#f |  260.90024          5   52.180048      4.44  0.0020
+                     g#h |  24.207228          3   8.0690758      0.69  0.5643
+                         |
+                Residual |  587.42521         50   11.748504  
+              -----------+----------------------------------------------------
+                   Total |  910.35637         58     15.6958  
+
+. anova y g#h g#f
+
+                         Number of obs =         59    R-squared     =  0.3547
+                         Root MSE      =    3.42761    Adj R-squared =  0.2515
+
+                  Source | Partial SS         df         MS        F    Prob>F
+              -----------+----------------------------------------------------
+                   Model |  322.93116          8   40.366395      3.44  0.0032
+                         |
+                     g#h |  44.465138          5   8.8930276      0.76  0.5851
+                     g#f |  216.81725          3   72.272418      6.15  0.0012
+                         |
+                Residual |  587.42521         50   11.748504  
+              -----------+----------------------------------------------------
+                   Total |  910.35637         58     15.6958  
+
+. anova y f g#f g#h
+
+                         Number of obs =         59    R-squared     =  0.3547
+                         Root MSE      =    3.42761    Adj R-squared =  0.2515
+
+                  Source | Partial SS         df         MS        F    Prob>F
+              -----------+----------------------------------------------------
+                   Model |  322.93116          8   40.366395      3.44  0.0032
+                         |
+                       f |   207.2871          1    207.2871     17.64  0.0001
+                     g#f |  52.018342          4   13.004585      1.11  0.3637
+                     g#h |  24.207228          3   8.0690758      0.69  0.5643
+                         |
+                Residual |  587.42521         50   11.748504  
+              -----------+----------------------------------------------------
+                   Total |  910.35637         58     15.6958  
+
+. anova y f h g#f g#h
+
+                         Number of obs =         59    R-squared     =  0.3547
+                         Root MSE      =    3.42761    Adj R-squared =  0.2515
+
+                  Source | Partial SS         df         MS        F    Prob>F
+              -----------+----------------------------------------------------
+                   Model |  322.93116          8   40.366395      3.44  0.0032
+                         |
+                       f |   207.2871          1    207.2871     17.64  0.0001
+                       h |  1.3136021          1   1.3136021      0.11  0.7395
+                     g#f |  26.343152          4   6.5857879      0.56  0.6923
+                     g#h |  22.661442          2   11.330721      0.96  0.3882
+                         |
+                Residual |  587.42521         50   11.748504  
+              -----------+----------------------------------------------------
+                   Total |  910.35637         58     15.6958  
+
+. anova y g#f f#h g#h
+
+                         Number of obs =         59    R-squared     =  0.3578
+                         Root MSE      =     3.4541    Adj R-squared =  0.2399
+
+                  Source | Partial SS         df         MS        F    Prob>F
+              -----------+----------------------------------------------------
+                   Model |  325.74801          9   36.194224      3.03  0.0058
+                         |
+                     g#f |  45.722434          5   9.1444868      0.77  0.5784
+                     f#h |  13.755292          2   6.8776458      0.58  0.5656
+                     g#h |  22.980351          2   11.490175      0.96  0.3888
+                         |
+                Residual |  584.60836         49   11.930783  
+              -----------+----------------------------------------------------
+                   Total |  910.35637         58     15.6958  
+
+. anova y c.x#g c.x#f c.x#h
+
+                         Number of obs =         59    R-squared     =  0.6043
+                         Root MSE      =    2.60701    Adj R-squared =  0.5670
+
+                  Source | Partial SS         df         MS        F    Prob>F
+              -----------+----------------------------------------------------
+                   Model |  550.14303          5   110.02861     16.19  0.0000
+                         |
+                     g#x |  43.428493          3   14.476164      2.13  0.1074
+                     f#x |  353.89675          1   353.89675     52.07  0.0000
+                     h#x |  3.8701489          1   3.8701489      0.57  0.4538
+                         |
+                Residual |  360.21335         53   6.7964782  
+              -----------+----------------------------------------------------
+                   Total |  910.35637         58     15.6958  
+
+. anova y g f c.x#g c.x#f
+
+                         Number of obs =         59    R-squared     =  0.6338
+                         Root MSE      =    2.55684    Adj R-squared =  0.5835
+
+                  Source | Partial SS         df         MS        F    Prob>F
+              -----------+----------------------------------------------------
+                   Model |  576.94853          7   82.421218     12.61  0.0000
+                         |
+                       g |  30.550202          2   15.275101      2.34  0.1069
+                       f |   .6850403          1    .6850403      0.10  0.7475
+                     g#x |  30.185981          3   10.061994      1.54  0.2156
+                     f#x |  61.642098          1   61.642098      9.43  0.0034
+                         |
+                Residual |  333.40785         51   6.5374088  
+              -----------+----------------------------------------------------
+                   Total |  910.35637         58     15.6958  
+
+. anova y c.x#g#f c.x#g#h
+
+                         Number of obs =         59    R-squared     =  0.6289
+                         Root MSE      =    2.62573    Adj R-squared =  0.5607
+
+                  Source | Partial SS         df         MS        F    Prob>F
+              -----------+----------------------------------------------------
+                   Model |  572.52707          9   63.614119      9.23  0.0000
+                         |
+                   g#f#x |   503.7007          6   83.950116     12.18  0.0000
+                   g#h#x |  14.588991          3    4.862997      0.71  0.5534
+                         |
+                Residual |   337.8293         49   6.8944756  
+              -----------+----------------------------------------------------
+                   Total |  910.35637         58     15.6958  
+
+. anova y u#g u#f u#h
+
+                         Number of obs =         59    R-squared     =  0.4011
+                         Root MSE      =    3.52017    Adj R-squared =  0.2105
+
+                  Source | Partial SS         df         MS        F    Prob>F
+              -----------+----------------------------------------------------
+                   Model |  365.12595         14   26.080425      2.10  0.0307
+                         |
+                     u#g |  209.32776          8   26.165971      2.11  0.0549
+                     u#f |   163.6922          3   54.564066      4.40  0.0086
+                     u#h |  18.564576          3   6.1881921      0.50  0.6846
+                         |
+                Residual |  545.23042         44   12.391601  
+              -----------+----------------------------------------------------
+                   Total |  910.35637         58     15.6958  
+
+. anova y g|f g#h
+
+                         Number of obs =         59    R-squared     =  0.3547
+                         Root MSE      =    3.42761    Adj R-squared =  0.2515
+
+                  Source | Partial SS         df         MS        F    Prob>F
+              -----------+----------------------------------------------------
+                   Model |  322.93116          8   40.366395      3.44  0.0032
+                         |
+                     g|f |  260.90024          5   52.180048      4.44  0.0020
+                     g#h |  24.207228          3   8.0690758      0.69  0.5643
+                         |
+                Residual |  587.42521         50   11.748504  
+              -----------+----------------------------------------------------
+                   Total |  910.35637         58     15.6958  
+
+. anova y w#f w#h
+
+                         Number of obs =         59    R-squared     =  0.3046
+                         Root MSE      =     3.5233    Adj R-squared =  0.2091
+
+                  Source | Partial SS         df         MS        F    Prob>F
+              -----------+----------------------------------------------------
+                   Model |  277.26194          7   39.608848      3.19  0.0070
+                         |
+                     w#f |  108.64257          3   36.214189      2.92  0.0429
+                     w#h |  16.717142          4   4.1792855      0.34  0.8520
+                         |
+                Residual |  633.09444         51   12.413616  
+              -----------+----------------------------------------------------
+                   Total |  910.35637         58     15.6958  
+
+. display "=== different sizes, and a term that contains two others"
+=== different sizes, and a term that contains two others
+
+. anova y c.x#g#f c.x#h
+
+                         Number of obs =         59    R-squared     =  0.6144
+                         Root MSE      =    2.62367    Adj R-squared =  0.5614
+
+                  Source | Partial SS         df         MS        F    Prob>F
+              -----------+----------------------------------------------------
+                   Model |  559.28942          7   79.898488     11.61  0.0000
+                         |
+                   g#f#x |  390.73219          5   78.146437     11.35  0.0000
+                     h#x |  39.930706          2   19.965353      2.90  0.0641
+                         |
+                Residual |  351.06696         51   6.8836658  
+              -----------+----------------------------------------------------
+                   Total |  910.35637         58     15.6958  
+
+. anova y g#f#u f#h
+
+                         Number of obs =         59    R-squared     =  0.4624
+                         Root MSE      =    3.54236    Adj R-squared =  0.2005
+
+                  Source | Partial SS         df         MS        F    Prob>F
+              -----------+----------------------------------------------------
+                   Model |  420.97111         19   22.156374      1.77  0.0658
+                         |
+                   g#f#u |  184.96793         16   11.560496      0.92  0.5531
+                     f#h |  24.720603          3   8.2402011      0.66  0.5837
+                         |
+                Residual |  489.38526         39    12.54834  
+              -----------+----------------------------------------------------
+                   Total |  910.35637         58     15.6958  
+
+. anova y g#f g#h f#g#h
+
+                         Number of obs =         59    R-squared     =  0.3638
+                         Root MSE      =    3.51036    Adj R-squared =  0.2149
+
+                  Source | Partial SS         df         MS        F    Prob>F
+              -----------+----------------------------------------------------
+                   Model |  331.19435         11   30.108577      2.44  0.0167
+                         |
+                     g#f |  257.85818          5   51.571636      4.19  0.0032
+                     g#h |  24.103025          3   8.0343416      0.65  0.5857
+                   f#g#h |  8.2631896          3   2.7543965      0.22  0.8796
+                         |
+                Residual |  579.16202         47   12.322596  
+              -----------+----------------------------------------------------
+                   Total |  910.35637         58     15.6958  
+
+. anova y g#h g#f f#g#h
+
+                         Number of obs =         59    R-squared     =  0.3638
+                         Root MSE      =    3.51036    Adj R-squared =  0.2149
+
+                  Source | Partial SS         df         MS        F    Prob>F
+              -----------+----------------------------------------------------
+                   Model |  331.19435         11   30.108577      2.44  0.0167
+                         |
+                     g#h |  47.418552          5   9.4837104      0.77  0.5764
+                     g#f |  217.74584          3   72.581945      5.89  0.0017
+                   f#g#h |  8.2631896          3   2.7543965      0.22  0.8796
+                         |
+                Residual |  579.16202         47   12.322596  
+              -----------+----------------------------------------------------
+                   Total |  910.35637         58     15.6958  
+
+. anova y g#f g#h f#h f#g#h
+
+                         Number of obs =         59    R-squared     =  0.3638
+                         Root MSE      =    3.51036    Adj R-squared =  0.2149
+
+                  Source | Partial SS         df         MS        F    Prob>F
+              -----------+----------------------------------------------------
+                   Model |  331.19435         11   30.108577      2.44  0.0167
+                         |
+                     g#f |  98.409904          5   19.681981      1.60  0.1794
+                     g#h |  22.470165          3   7.4900551      0.61  0.6132
+                     f#h |  2.6398037          1   2.6398037      0.21  0.6456
+                   f#g#h |  5.4463363          2   2.7231681      0.22  0.8026
+                         |
+                Residual |  579.16202         47   12.322596  
+              -----------+----------------------------------------------------
+                   Total |  910.35637         58     15.6958  
+
+. anova y g#f g#h#u
+
+                         Number of obs =         59    R-squared     =  0.5001
+                         Root MSE      =    3.41605    Adj R-squared =  0.2565
+
+                  Source | Partial SS         df         MS        F    Prob>F
+              -----------+----------------------------------------------------
+                   Model |  455.24861         19   23.960453      2.05  0.0284
+                         |
+                     g#f |  174.46146          5   34.892293      2.99  0.0223
+                   g#h#u |  156.52467         14   11.180334      0.96  0.5104
+                         |
+                Residual |  455.10777         39    11.66943  
+              -----------+----------------------------------------------------
+                   Total |  910.35637         58     15.6958  
+
+. display "=== sequential and weights"
+=== sequential and weights
+
+. anova y c.x#g c.x#f, sequential
+
+                         Number of obs =         59    R-squared     =  0.6001
+                         Root MSE      =    2.59659    Adj R-squared =  0.5704
+
+                  Source |    Seq. SS         df         MS        F    Prob>F
+              -----------+----------------------------------------------------
+                   Model |  546.27288          4   136.56822     20.26  0.0000
+                         |
+                     g#x |  195.78551          3   65.261836      9.68  0.0000
+                     f#x |  350.48737          1   350.48737     51.98  0.0000
+                         |
+                Residual |   364.0835         54    6.742287  
+              -----------+----------------------------------------------------
+                   Total |  910.35637         58     15.6958  
+
+. anova y c.x#g#f c.x#h, sequential
+
+                         Number of obs =         59    R-squared     =  0.6144
+                         Root MSE      =    2.62367    Adj R-squared =  0.5614
+
+                  Source |    Seq. SS         df         MS        F    Prob>F
+              -----------+----------------------------------------------------
+                   Model |  559.28942          7   79.898488     11.61  0.0000
+                         |
+                   g#f#x |  519.35871          5   103.87174     15.09  0.0000
+                     h#x |  39.930706          2   19.965353      2.90  0.0641
+                         |
+                Residual |  351.06696         51   6.8836658  
+              -----------+----------------------------------------------------
+                   Total |  910.35637         58     15.6958  
+
+. anova y g#f g#h, sequential
+
+                         Number of obs =         59    R-squared     =  0.3547
+                         Root MSE      =    3.42761    Adj R-squared =  0.2515
+
+                  Source |    Seq. SS         df         MS        F    Prob>F
+              -----------+----------------------------------------------------
+                   Model |  322.93116          8   40.366395      3.44  0.0032
+                         |
+                     g#f |  298.72393          5   59.744786      5.09  0.0008
+                     g#h |  24.207228          3   8.0690758      0.69  0.5643
+                         |
+                Residual |  587.42521         50   11.748504  
+              -----------+----------------------------------------------------
+                   Total |  910.35637         58     15.6958  
+
+. anova y g#f g#h [fweight=w]
+
+                         Number of obs =        147    R-squared     =  0.3337
+                         Root MSE      =    3.02128    Adj R-squared =  0.2951
+
+                  Source | Partial SS         df         MS        F    Prob>F
+              -----------+----------------------------------------------------
+                   Model |   631.0107          8   78.876337      8.64  0.0000
+                         |
+                     g#f |  536.23793          5   107.24759     11.75  0.0000
+                     g#h |  45.001629          3   15.000543      1.64  0.1822
+                         |
+                Residual |  1259.6818        138   9.1281292  
+              -----------+----------------------------------------------------
+                   Total |  1890.6925        146   12.949949  
+
+. quietly anova y c.x#g c.x#f [aweight=w]
+
+. display %9.0g e(ss_1) " " e(df_1) " " %9.0g e(ss_2) " " e(df_2)
+ 54.27767 3  292.2546 1
+
+. display "=== empty cells"
+=== empty cells
+
+. anova y f g#f if !(g == 2 & f == 1)
+
+                         Number of obs =         49    R-squared     =  0.2193
+                         Root MSE      =    3.46289    Adj R-squared =  0.1484
+
+                  Source | Partial SS         df         MS        F    Prob>F
+              -----------+----------------------------------------------------
+                   Model |  148.23322          4   37.058305      3.09  0.0251
+                         |
+                       f |  117.49183          1   117.49183      9.80  0.0031
+                     g#f |  29.708495          3   9.9028315      0.83  0.4867
+                         |
+                Residual |  527.63045         44   11.991601  
+              -----------+----------------------------------------------------
+                   Total |  675.86367         48   14.080493  
+
+. anova y g g#f if !(g == 2 & f == 1)
+
+                         Number of obs =         49    R-squared     =  0.2193
+                         Root MSE      =    3.46289    Adj R-squared =  0.1484
+
+                  Source | Partial SS         df         MS        F    Prob>F
+              -----------+----------------------------------------------------
+                   Model |  148.23322          4   37.058305      3.09  0.0251
+                         |
+                       g |  32.272421          2   16.136211      1.35  0.2709
+                     g#f |   115.9608          2   57.980399      4.84  0.0126
+                         |
+                Residual |  527.63045         44   11.991601  
+              -----------+----------------------------------------------------
+                   Total |  675.86367         48   14.080493  
+
+. anova y f g g#f if !(g == 2 & f == 1)
+
+                         Number of obs =         49    R-squared     =  0.2193
+                         Root MSE      =    3.46289    Adj R-squared =  0.1484
+
+                  Source | Partial SS         df         MS        F    Prob>F
+              -----------+----------------------------------------------------
+                   Model |  148.23322          4   37.058305      3.09  0.0251
+                         |
+                       f |   110.8557          1    110.8557      9.24  0.0040
+                       g |  24.603393          2   12.301696      1.03  0.3669
+                     g#f |  5.1051018          1   5.1051018      0.43  0.5175
+                         |
+                Residual |  527.63045         44   11.991601  
+              -----------+----------------------------------------------------
+                   Total |  675.86367         48   14.080493  
+
+. anova y c.x c.x#g#f if !(g == 2 & f == 1)
+
+                         Number of obs =         49    R-squared     =  0.6098
+                         Root MSE      =    2.47659    Adj R-squared =  0.5644
+
+                  Source | Partial SS         df         MS        F    Prob>F
+              -----------+----------------------------------------------------
+                   Model |  412.12241          5   82.424482     13.44  0.0000
+                         |
+                       x |  190.07225          1   190.07225     30.99  0.0000
+                   g#f#x |  249.87583          4   62.468958     10.18  0.0000
+                         |
+                Residual |  263.74125         43   6.1335175  
+              -----------+----------------------------------------------------
+                   Total |  675.86367         48   14.080493  
+
+. anova y g#f g#h if !(g == 2 & f == 1)
+
+                         Number of obs =         49    R-squared     =  0.2439
+                         Root MSE      =    3.53035    Adj R-squared =  0.1148
+
+                  Source | Partial SS         df         MS        F    Prob>F
+              -----------+----------------------------------------------------
+                   Model |  164.86578          7   23.552254      1.89  0.0962
+                         |
+                     g#f |  162.49134          4   40.622836      3.26  0.0207
+                     g#h |  16.632557          3   5.5441858      0.44  0.7222
+                         |
+                Residual |  510.99789         41   12.463363  
+              -----------+----------------------------------------------------
+                   Total |  675.86367         48   14.080493  
+
+. anova y g#h g#f f#g#h if !(g == 2 & f == 1)
+
+                         Number of obs =         49    R-squared     =  0.2548
+                         Root MSE      =    3.59367    Adj R-squared =  0.0828
+
+                  Source | Partial SS         df         MS        F    Prob>F
+              -----------+----------------------------------------------------
+                   Model |   172.1985          9   19.133167      1.48  0.1891
+                         |
+                     g#h |   39.83331          5    7.966662      0.62  0.6876
+                     g#f |  105.18224          2   52.591119      4.07  0.0248
+                   f#g#h |  7.3327248          2   3.6663624      0.28  0.7544
+                         |
+                Residual |  503.66516         39   12.914491  
+              -----------+----------------------------------------------------
+                   Total |  675.86367         48   14.080493  
+
+. display "=== manova"
+=== manova
+
+. manova y y2 = g#f g#h
+
+                       Number of obs =         59
+
+                       W = Wilks' lambda      L = Lawley-Hotelling trace
+                       P = Pillai's trace     R = Roy's largest root
+
+              Source | Statistic        df    F(df1,     df2) =   F   Prob>F
+          -----------+-------------------------------------------------------
+               Model |W   0.3969         8     16.0     98.0     3.60 0.0000 e
+                     |P   0.6755               16.0    100.0     3.19 0.0002 a
+                     |L   1.3373               16.0     96.0     4.01 0.0000 a
+                     |R   1.1832                8.0     50.0     7.39 0.0000 u
+                     |-------------------------------------------------------
+            Residual |                  50
+          -----------+-------------------------------------------------------
+                 g#f |W   0.4443         5     10.0     98.0     4.90 0.0000 e
+                     |P   0.6161               10.0    100.0     4.45 0.0000 a
+                     |L   1.1147               10.0     96.0     5.35 0.0000 a
+                     |R   0.9754                5.0     50.0     9.75 0.0000 u
+                     |-------------------------------------------------------
+                 g#h |W   0.8677         3      6.0     98.0     1.20 0.3122 e
+                     |P   0.1356                6.0    100.0     1.21 0.3066 a
+                     |L   0.1487                6.0     96.0     1.19 0.3182 a
+                     |R   0.1167                3.0     50.0     1.95 0.1343 u
+                     |-------------------------------------------------------
+            Residual |                  50
+          -----------+-------------------------------------------------------
+               Total |                  58
+          -------------------------------------------------------------------
+                       e = exact, a = approximate, u = upper bound on F
+
+. manova y y2 = c.x#g c.x#f
+
+                       Number of obs =         59
+
+                       W = Wilks' lambda      L = Lawley-Hotelling trace
+                       P = Pillai's trace     R = Roy's largest root
+
+              Source | Statistic        df    F(df1,     df2) =   F   Prob>F
+          -----------+-------------------------------------------------------
+               Model |W   0.0958         4      8.0    106.0    29.57 0.0000 e
+                     |P   1.3370                8.0    108.0    27.22 0.0000 a
+                     |L   4.9229                8.0    104.0    32.00 0.0000 a
+                     |R   3.7025                4.0     54.0    49.98 0.0000 u
+                     |-------------------------------------------------------
+            Residual |                  54
+          -----------+-------------------------------------------------------
+                 g#x |W   0.2153         3      6.0    106.0    20.41 0.0000 e
+                     |P   0.8049                6.0    108.0    12.12 0.0000 a
+                     |L   3.5515                6.0    104.0    30.78 0.0000 a
+                     |R   3.5249                3.0     54.0    63.45 0.0000 u
+                     |-------------------------------------------------------
+                 f#x |W   0.4578         1      2.0     53.0    31.38 0.0000 e
+                     |P   0.5422                2.0     53.0    31.38 0.0000 e
+                     |L   1.1842                2.0     53.0    31.38 0.0000 e
+                     |R   1.1842                2.0     53.0    31.38 0.0000 e
+                     |-------------------------------------------------------
+            Residual |                  54
+          -----------+-------------------------------------------------------
+               Total |                  58
+          -------------------------------------------------------------------
+                       e = exact, a = approximate, u = upper bound on F
+
+. manova y y2 = f g#f if !(g == 2 & f == 1)
+
+                       Number of obs =         49
+
+                       W = Wilks' lambda      L = Lawley-Hotelling trace
+                       P = Pillai's trace     R = Roy's largest root
+
+              Source | Statistic        df    F(df1,     df2) =   F   Prob>F
+          -----------+-------------------------------------------------------
+               Model |W   0.5505         4      8.0     86.0     3.74 0.0009 e
+                     |P   0.4859                8.0     88.0     3.53 0.0014 a
+                     |L   0.7501                8.0     84.0     3.94 0.0005 a
+                     |R   0.6479                4.0     44.0     7.13 0.0002 u
+                     |-------------------------------------------------------
+            Residual |                  44
+          -----------+-------------------------------------------------------
+                   f |W   0.6075         1      2.0     43.0    13.89 0.0000 e
+                     |P   0.3925                2.0     43.0    13.89 0.0000 e
+                     |L   0.6461                2.0     43.0    13.89 0.0000 e
+                     |R   0.6461                2.0     43.0    13.89 0.0000 e
+                     |-------------------------------------------------------
+                 g#f |W   0.9045         3      6.0     86.0     0.74 0.6207 e
+                     |P   0.0956                6.0     88.0     0.74 0.6216 a
+                     |L   0.1054                6.0     84.0     0.74 0.6205 a
+                     |R   0.1039                3.0     44.0     1.52 0.2215 u
+                     |-------------------------------------------------------
+            Residual |                  44
+          -----------+-------------------------------------------------------
+               Total |                  48
+          -------------------------------------------------------------------
+                       e = exact, a = approximate, u = upper bound on F
+
+. manovatest g#f
+
+                       W = Wilks' lambda      L = Lawley-Hotelling trace
+                       P = Pillai's trace     R = Roy's largest root
+
+              Source | Statistic        df    F(df1,     df2) =   F   Prob>F
+          -----------+-------------------------------------------------------
+                 g#f |W   0.9045         3      6.0     86.0     0.74 0.6207 e
+                     |P   0.0956                6.0     88.0     0.74 0.6216 a
+                     |L   0.1054                6.0     84.0     0.74 0.6205 a
+                     |R   0.1039                3.0     44.0     1.52 0.2215 u
+                     |-------------------------------------------------------
+            Residual |                  44
+          -------------------------------------------------------------------
+                       e = exact, a = approximate, u = upper bound on F
+
+. 
+end of do-file
+      name:  <unnamed>
+       log:  /Users/yaskepalhares/opendta/.claude/worktrees/distracted-goodall-f6d8ce/compat/stata/2019_collinear_overlap.log
+  log type:  text
+ closed on:  24 Dec 2026, 17:48:44
+---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------

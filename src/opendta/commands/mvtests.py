@@ -131,7 +131,7 @@ def cmd_mvreg(s: "Session", args: str) -> None:
         w, wtype, mask = weights(s, p, mask, ("fweight",))
         if not mask.any():
             raise StataError(2000, "no observations")
-        cols = fvars.build_design(ds, terms, mask, constant=constant)
+        cols = fvars.build_design(ds, terms, mask)
     n = int(mask.sum())
     wv = np.ones(n) if w is None else w[mask].astype(float)
     N = float(wv.sum())
@@ -341,7 +341,7 @@ def cmd_manova(s: "Session", args: str) -> None:
         x = ds.get(n_).data[mask].astype(float)
         data[n_] = (x, sorted(set(x.tolist())))
     sequential = bool(o.get("sequential"))
-    blocks = A._term_matrices(terms, data, sequential)
+    blocks = A.kept_columns(terms, data, ww)
     one = np.ones((Y.shape[0], 1))
     Xfull = np.column_stack([one] + blocks)
     E, rank = _resid_sscp(Xfull, Y, ww)
@@ -365,14 +365,14 @@ def cmd_manova(s: "Session", args: str) -> None:
     res["model"] = (T.mv_statistics(lam_m, q, df_m, df_r), df_m, Hm)
     rows = [("Model", res["model"])]
     prev_E, prev_rank = _resid_sscp(one, Y, ww)
+    partial = A.partial_sscp(terms, data, Y, ww, blocks)
     for k_, t_ in enumerate(terms):
         if sequential:
             Ek, rk = _resid_sscp(np.column_stack([one] + blocks[:k_ + 1]), Y, ww)
             H, dfh = prev_E - Ek, rk - prev_rank
             prev_E, prev_rank = Ek, rk
         else:
-            Er, rk = _resid_sscp(np.column_stack([one] + [b for j, b in enumerate(blocks) if j != k_]), Y, ww)
-            H, dfh = Er - E, rank - rk
+            H, dfh = partial[k_]
         lam = T.eig_ratio(E, H) if dfh > 0 else np.zeros(0)
         rows.append((t_.name, (T.mv_statistics(lam, q, dfh, df_r) if dfh > 0 else [], dfh, H)))
     index = {id(t_): k_ for k_, t_ in enumerate(terms)}
@@ -444,12 +444,13 @@ def cmd_manova(s: "Session", args: str) -> None:
             tm.append((f"errorterm_{j}", terms[err].name))
     macros += tm[::-1]
     post_e(s, "manova", scalars, macros, mats, mask, int(N),
-           extra={"manova": {"Y": Y, "w": ww, "blocks": blocks, "terms": [t_.name for t_ in terms],
+           extra={"manova": {"Y": Y, "w": ww, "blocks": A._term_matrices(terms, data), "terms": [t_.name for t_ in terms],
                              "order": _design_order(terms, data),
                              "fvnames": _design_fvnames(terms, data),
                              "Xo": Xo,
                              "ref_blocks": [_reference_block(t_, data) for t_ in terms],
                              "nested": [bool(t_.nest) for t_ in terms],
+                             "partial": partial,
                              "E": E, "rank": rank, "df_r": df_r, "deps": deps}})
 
 
@@ -573,13 +574,14 @@ def _manova_terms(text: str, names: list[str]) -> list[int]:
 
 def _joint_hypothesis(Y, ww, m, idx):
     """SSCP matrix and degrees of freedom of the test of the terms idx: one term is the partial
-    test (the model without the term, sum-to-zero coding); several terms drop their columns
+    test (anova.partial_sscp); several terms drop their columns
     together from the model in the base-level coding, which is what Stata's joint test
     reproduces (compat 1917; VERIFY beyond two main effects next to their interaction)."""
     # nested terms keep their within-cell coding: the base-level coding crosses the nesting
     # variables as if they were factors (the pooled error of [MV] manova postestimation, example 4)
-    blocks = m["blocks"] if len(idx) == 1 else [b if nested else r for b, r, nested in
-                                                 zip(m["blocks"], m["ref_blocks"], m["nested"])]
+    if len(idx) == 1:
+        return m["partial"][idx[0]]
+    blocks = [b if nested else r for b, r, nested in zip(m["blocks"], m["ref_blocks"], m["nested"])]
     one = np.ones((Y.shape[0], 1))
     E, rank = _resid_sscp(np.column_stack([one] + blocks), Y, ww)
     Er, rk = _resid_sscp(np.column_stack([one] + [b for k, b in enumerate(blocks) if k not in idx]), Y, ww)

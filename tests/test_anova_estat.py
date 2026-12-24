@@ -187,3 +187,53 @@ def test_anova_continuous_in_nested_term_is_an_error(run):
     run("clear\nset obs 20\ngen f = mod(_n, 2)\ngen x = _n\ngen y = mod(_n*7, 5)")
     run("capture anova y f c.x|f")
     assert run.session.rc == 198
+
+
+OVERLAP = ("clear\nset obs 60\ngen g = 1 + mod(_n*7, 3)\ngen f = 1 + mod(int(_n/2), 2)\n"
+           "gen h = 1 + (mod(_n*5, 13) > 6)\ngen x = mod(_n*17, 23)\ngen y = x*f + g + mod(_n*31, 11)")
+
+
+# regress omits the later of the collinear columns, those of terms with fewer variables going first
+# (compat 2019)
+@pytest.mark.parametrize("terms, omitted", [
+    ("c.x#i.g c.x#i.f", ["2o.f#co.x"]),
+    ("c.x#i.f c.x#i.g", ["3o.g#co.x"]),
+    ("i.g#i.f i.g#i.h", ["2o.g#2o.h", "3o.g#2o.h"]),
+    ("ib2.g#i.f ib2.g#i.h", ["1o.g#2o.h", "3o.g#2o.h"]),
+    ("c.x#i.g#i.f c.x#i.h", ["3o.g#2o.f#co.x"]),
+])
+def test_regress_omits_overlapping_interactions(run, terms, omitted):
+    run(OVERLAP)
+    run(f"quietly regress y {terms}")
+    names = run.session.e["b"].colnames
+    assert [n for n in names if "o." in n] == omitted
+
+
+@pytest.mark.parametrize("terms, k, reduced", [
+    ("c.x#g c.x#f", 1, "1.f#c.x"),                  # what regress keeps of the other term
+    ("g#f g#h", 1, "1.g#2.h 2.g#1.h 3.g#1.h"),
+    ("g#f g#h", 2, "i.g#i.f"),
+])
+def test_anova_partial_ss_of_overlapping_terms(run, terms, k, reduced):
+    run(OVERLAP)
+    run(f"quietly anova y {terms}")
+    ss, rss = run.session.e[f"ss_{k}"], run.session.e["rss"]
+    if k == 1:
+        for j, cell in enumerate(reduced.split()):
+            conds = [p.split(".") for p in cell.split("#")]
+            prod = "*".join(v if lv == "c" else f"({v}=={lv})" for lv, v in conds)
+            run(f"gen r{j} = {prod}")
+        reduced = " ".join(f"r{j}" for j in range(len(reduced.split())))
+    run(f"quietly regress y {reduced}")
+    assert run.session.e["rss"] - rss == pytest.approx(ss, rel=1e-9)
+
+
+def test_anova_main_effect_with_an_empty_cell(run):
+    # type III: the difference between the levels of f, averaged over the levels of g seen in both
+    run(OVERLAP)
+    run("drop if g == 2 & f == 1\nquietly anova y f g g#f")
+    e = run.session.e
+    assert [e["df_1"], e["df_2"], e["df_3"]] == [1, 2, 1]
+    ss, mse = e["ss_1"], e["rss"] / e["df_r"]
+    run("quietly regress y i.f i.g i.g#i.f\nlincom 2.f + .5*3.g#2.f")
+    assert (run.session.r["estimate"] / run.session.r["se"]) ** 2 * mse == pytest.approx(ss, rel=1e-8)

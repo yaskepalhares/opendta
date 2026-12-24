@@ -80,7 +80,7 @@ def svy_model(s: "Session", cmd: str, args: str, svyopts: str) -> None:
         raise StataError(2000, "no observations")
     w = dd.w * inside
     out.write(f"\n(running {cmd} on estimation sample)\n", "text")
-    cols = fvars.build_design(ds, smp.terms, full, constant=smp.constant)
+    cols = fvars.build_design(ds, smp.terms, full)
     notes = fvars.drop_collinear([c for c in cols], smp.constant, None)
     for nm in notes:
         out.write(f"note: {nm} omitted because of collinearity\n", "text")

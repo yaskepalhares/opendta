@@ -45,7 +45,7 @@ def _design(ds, names: list[str], rows: np.ndarray, constant: bool = True) -> np
     terms = fvars.expand_fv(ds, " ".join(names)) if names else []
     mask = np.zeros(ds.nobs, dtype=bool)
     mask[rows] = True
-    cols = fvars.build_design(ds, terms, mask, constant=constant) if terms else []
+    cols = fvars.build_design(ds, terms, mask) if terms else []
     fvars.drop_collinear(cols, constant)
     X = [c.values for c in cols if c.values is not None]
     if constant:
@@ -582,7 +582,7 @@ def _design_rows(ds, covars, rows):
     mask = np.zeros(ds.nobs, dtype=bool)
     mask[rows] = True
     # build_design works on the mask in row order: map back to the order of rows
-    cols = fvars.build_design(ds, terms, mask, constant=True)
+    cols = fvars.build_design(ds, terms, mask)
     X = np.column_stack([c.values for c in cols if c.values is not None]) if cols else np.zeros((len(rows), 0))
     X = np.where(X >= SYS, np.nan, X)
     order = np.argsort(rows, kind="stable")
