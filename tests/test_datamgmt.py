@@ -367,6 +367,69 @@ def test_unicode_convertfile(run, tmp_path):
     assert dst.read_text(encoding="utf-8") == "ação"
 
 
+def test_unicode_retranslate_uses_the_original_bytes(run, tmp_path):
+    src = tmp_path / "my script.do"
+    original = 'display "café crème"\n'.encode("latin-1")
+    src.write_bytes(original)
+    run("unicode encoding set latin1")
+    run(f'unicode translate "{src}"')
+    for _ in range(2):
+        run(f'unicode retranslate "{src}"')
+        assert run.rc == 0
+        assert src.read_bytes() == original.decode("latin-1").encode("utf-8")
+        assert (tmp_path / "bak.stunicode" / src.name).read_bytes() == original
+
+
+def test_unicode_retranslate_can_correct_the_encoding(run, tmp_path):
+    src = tmp_path / "price.txt"
+    src.write_bytes(b"10 \x80")
+    run("unicode encoding set latin1")
+    run(f'unicode translate "{src}"')
+    run("unicode encoding set cp1252")
+    run(f'unicode retranslate "{src}"')
+    assert run.rc == 0
+    assert src.read_text(encoding="utf-8") == "10 €"
+    assert (tmp_path / "bak.stunicode" / src.name).read_bytes() == b"10 \x80"
+
+
+def test_unicode_retranslate_protects_later_edits(run, tmp_path):
+    src = tmp_path / "note.txt"
+    src.write_bytes(b"caf\xe9")
+    run("unicode encoding set latin1")
+    run(f'unicode translate "{src}"')
+    src.write_bytes(b"edited")
+    run(f'unicode retranslate "{src}"')
+    assert run.rc != 0
+    assert src.read_bytes() == b"edited"
+    run(f'unicode retranslate "{src}", replace')
+    assert run.rc == 0
+    assert src.read_text(encoding="utf-8") == "café"
+    assert (tmp_path / "bak.stunicode" / src.name).read_bytes() == b"caf\xe9"
+
+
+def test_unicode_retranslate_with_an_older_backup(run, tmp_path):
+    src = tmp_path / "old.do"
+    backup = tmp_path / "bak.stunicode" / src.name
+    backup.parent.mkdir()
+    backup.write_bytes(b"caf\xe9")
+    src.write_text("café", encoding="utf-8")
+    run("unicode encoding set latin1")
+    run(f'unicode retranslate "{src}"')
+    assert run.rc == 0
+    assert src.read_text(encoding="utf-8") == "café"
+    assert backup.read_bytes() == b"caf\xe9"
+
+
+def test_unicode_retranslate_skips_utf8_without_a_backup(run, tmp_path):
+    src = tmp_path / "new.do"
+    src.write_text("café", encoding="utf-8")
+    run("unicode encoding set latin1")
+    run(f'unicode retranslate "{src}"')
+    assert run.rc == 0
+    assert src.read_text(encoding="utf-8") == "café"
+    assert not (tmp_path / "bak.stunicode" / src.name).exists()
+
+
 def test_odbc_explains_missing_pyodbc(run):
     pytest.importorskip("opendta")
     try:
