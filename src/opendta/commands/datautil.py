@@ -5,6 +5,7 @@ manual are marked VERIFY and checked in compat/do/1501_datamgmt.do."""
 from __future__ import annotations
 
 import datetime as _dt
+import hashlib
 import os
 import shutil
 import subprocess
@@ -476,7 +477,10 @@ def cmd_unicode(s: "Session", args: str) -> None:
             raise StataError(198, f"conversion failed: {e}")   # VERIFY
         return
     if sub in ("analyze", "translate", "retranslate"):
-        o = match_options(opt, {"redo": 4, "nodata": 6, "invalid": 3, "transutf8": 5})
+        options = {"redo": 4, "nodata": 6, "invalid": 3, "transutf8": 5}
+        if sub == "retranslate":
+            options["replace"] = 7
+        o = match_options(opt, options)
         if len(words) != 2:
             raise StataError(198, "invalid syntax")
         enc = s.settings.get("unicode_encoding")
@@ -487,7 +491,10 @@ def cmd_unicode(s: "Session", args: str) -> None:
         files = [f for f in files if f.is_file() and (f.suffix in _TEXT_EXT or f.suffix == ".dta")]
         need = 0
         for f in files:
-            if f.suffix == ".dta":
+            original = f.parent / "bak.stunicode" / f.name
+            if sub == "retranslate" and original.is_file():
+                bad = True
+            elif f.suffix == ".dta":
                 bad = _dta_needs(f)
             else:
                 bad = not _is_utf8(f.read_bytes())
@@ -495,8 +502,8 @@ def cmd_unicode(s: "Session", args: str) -> None:
             if sub == "analyze":
                 state = "needs translation" if bad else "does not need translation"   # VERIFY wording
                 out.write(f"  File {f.name} ({state})\n", "text")
-            elif bad or sub == "retranslate":
-                _translate(f, enc)
+            elif bad:
+                _translate(f, original, enc, replace=bool(o.get("replace")))
                 out.write(f"  File {f.name} successfully translated\n", "text")   # VERIFY
         out.write(f"\n  Summary\n    {len(files)} file(s) specified\n    {need} file(s) needed translation\n",
                   "text")
@@ -517,20 +524,41 @@ def _dta_needs(f: Path) -> bool:
     return any(any(ord(c) > 127 for c in t) for t in texts)
 
 
-def _translate(f: Path, enc: str) -> None:
-    """Translates to UTF-8, keeping the original in bak.stunicode/ (as Stata does)."""
-    bak = f.parent / "bak.stunicode"
-    bak.mkdir(exist_ok=True)
-    shutil.copy2(f, bak / f.name)
+def _digest(f: Path) -> str:
+    with f.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def _translate(f: Path, original: Path, enc: str, *, replace: bool) -> None:
+    """Keep the first backup and always decode from it, even when changing encodings."""
+    stamp = original.with_name(original.name + ".sha256")
+    if not original.exists():
+        original.parent.mkdir(exist_ok=True)
+        shutil.copy2(f, original)
+    elif not replace:
+        if stamp.is_file():
+            unchanged = stamp.read_bytes() == _digest(f).encode("ascii")
+        else:
+            # Older backups have no checksum. We can still recognize an unchanged text translation.
+            unchanged = (f.suffix != ".dta" and
+                         f.read_bytes() == original.read_bytes().decode(enc, "replace").encode("utf-8"))
+        if not unchanged:
+            raise StataError(459, f"cannot verify that {f.name} is unchanged. "
+                             "Use the replace option to discard edits.")   # VERIFY wording and return code
+    _translate_from(original, f, enc)
+    stamp.write_text(_digest(f), encoding="ascii")
+
+
+def _translate_from(original: Path, f: Path, enc: str) -> None:
     if f.suffix != ".dta":
-        f.write_bytes(f.read_bytes().decode(enc, "replace").encode("utf-8"))
+        f.write_bytes(original.read_bytes().decode(enc, "replace").encode("utf-8"))
         return
     from ..io.dta import read_dta, write_dta
 
     def fix(t: str) -> str:
         # old files are read as latin-1: recover the bytes and decode them with the encoding
         return t.encode("latin-1", "replace").decode(enc, "replace")
-    ds = read_dta(f)
+    ds = read_dta(original)
     ds.label = fix(ds.label)
     for v in ds.vars:
         v.label = fix(v.label)

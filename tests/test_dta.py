@@ -94,6 +94,18 @@ def test_latin1_in_117(run, tmp_path):
     assert read_dta(p).get("s").data[2] == "José"
 
 
+def test_unicode_retranslate_uses_the_original_dataset(run, tmp_path):
+    p = tmp_path / "old.dta"
+    write_dta(build(run, 117), p, release=117)
+    original = p.read_bytes()
+    run("unicode encoding set latin1")
+    run(f'unicode translate "{p}"')
+    run(f'unicode retranslate "{p}"')
+    assert run.rc == 0
+    assert read_dta(p).get("s").data[2] == "José"
+    assert (tmp_path / "bak.stunicode" / p.name).read_bytes() == original
+
+
 @pytest.mark.parametrize("entries", [(7,), tuple(range(2, 12))])
 def test_117_zeroed_map_entries(run, tmp_path, entries):
     # Stata 13 files from stata-press.com hold 0 in map entry 7 (variable_labels)
