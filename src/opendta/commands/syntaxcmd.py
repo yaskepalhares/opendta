@@ -19,7 +19,7 @@ from ..core.dataset import NAME_RE, Variable
 from ..core.errors import StataError
 from ..core.formats import number_to_macro
 from ..lang.syntax import Parsed, match_options, parse_options, parse_standard
-from ..lang.words import parse_numlist, strip_outer_quotes
+from ..lang.words import parse_numlist, split_words, strip_outer_quotes
 from ..estimation import fvars
 from ._util import touse
 from .summarize import weights
@@ -130,6 +130,7 @@ def _option_spec(tok: str, required: bool) -> OptSpec:
         return OptSpec(name, minlen, "flag", required=required, no=no)
     words = arg.split()
     kind = words[0].lower() if words else "string"
+    kind = {"str": "string", "int": "integer"}.get(kind, kind)
     rest = " ".join(words[1:])
     if kind not in ("string", "integer", "real", "numlist", "varlist", "varname", "name",
                     "namelist", "passthru", "asis"):
@@ -172,6 +173,8 @@ def parse_spec(text: str) -> Spec:
             if args.startswith("(") and args.endswith(")"):
                 args = args[1:-1]
             wl = w.rstrip("/")
+            if wl in ("aw", "fw", "pw", "iw"):
+                wl = wl[0] + "weight"
             slash = w.endswith("/")
             if wl in _MAIN:
                 spec.main, spec.main_optional, spec.main_args = wl, optional, args
@@ -259,12 +262,15 @@ def _main(s: "Session", spec: Spec, text: str, locs: dict[str, str]) -> None:
     if kind == "varname" and len(names) > 1:
         raise StataError(103, "too many variables specified")
     _count(names, sp, kind)
+    check = names
+    if "fv" in sp or "ts" in sp:
+        check = [c.var for t in fvars.expand_fv(s.data, text) for c in t.comps]
     if "numeric" in sp:
-        for n in names:
+        for n in check:
             if s.data.get(n).is_string:
                 raise StataError(109, f"string variables not allowed in varlist;\n{n} is a string variable")
     if "string" in sp:
-        for n in names:
+        for n in check:
             if not s.data.get(n).is_string:
                 raise StataError(109, f"numeric variables not allowed in varlist;\n{n} is not a string variable")
     locs[lname] = " ".join(names)
@@ -373,14 +379,19 @@ def run_syntax(s: "Session", description: str, text: str) -> dict[str, str]:
     leftover: list[str] = []
     seen: set[str] = set()
     for typed, arg in given:
+        if arg == "":
+            continue
         low = typed.lower()
         match = None
         for o in spec.options:
             if o.kind == "star":
                 continue
             if len(low) >= o.minlen and o.name.startswith(low):
-                match = o
-                break
+                if (arg is None) == (o.kind == "flag"):
+                    match = o
+                    break
+                if not star and match is None:
+                    match = o
         if match is None:
             if star:
                 leftover.append(typed + (f"({arg})" if arg is not None else ""))
@@ -408,12 +419,18 @@ def cmd_syntax(s: "Session", args: str) -> None:
     locs = run_syntax(s, args, text)
     # all locals the description can create start empty
     spec = parse_spec(args)
-    names = {"varlist", "typlist", "namelist", "anything", "if", "in", "using", "exp", "weight",
-             "options"} | {o.name[2:] if o.no else o.name for o in spec.options if o.kind != "star"}
-    if spec.main_args:
-        nm = _specifiers(spec.main_args).get("name")
-        if nm:
-            names.add(nm)
+    names = {o.name[2:] if o.no else o.name for o in spec.options if o.kind != "star"}
+    if spec.main:
+        default = ("varlist" if "var" in spec.main else
+                   "namelist" if spec.main in ("namelist", "name") else "anything")
+        names.add(_specifiers(spec.main_args).get("name", default))
+        if spec.main.startswith("newvar"):
+            names.add("typlist")
+    for key, enabled in (("if", spec.if_), ("in", spec.in_), ("using", spec.using),
+                         ("exp", spec.exp or spec.weights), ("weight", spec.weights),
+                         ("options", any(o.kind == "star" for o in spec.options))):
+        if enabled:
+            names.add(key)
     for n in names:
         s.macros.set_local(n, "")
     for k, v in locs.items():
@@ -424,10 +441,53 @@ def cmd_syntax(s: "Session", args: str) -> None:
 # gettoken
 # ---------------------------------------------------------------------------
 
+@command("opts_exclusive")
+def cmd_opts_exclusive(s: "Session", args: str) -> None:
+    words = split_words(args)
+    if not words:
+        raise StataError(198, "invalid syntax")
+    selected = words[0].split()
+    if len(selected) > 1:
+        raise StataError(198, f"options {' and '.join(selected)} may not be combined")
+
+
+@command("_get_diopts")
+def cmd_get_diopts(s: "Session", args: str) -> None:
+    names, _, opts = args.partition(",")
+    targets = names.split()
+    if len(targets) not in (1, 2):
+        raise StataError(198, "invalid syntax")
+    display, rest = [], []
+    for name, arg in parse_options(opts):
+        dest = display if name.lower() in {
+            "level", "coeflegend", "noomitted", "vsquish", "noemptycells",
+            "baselevels", "allbaselevels", "cformat", "pformat", "sformat", "nolstretch"
+        } else rest
+        dest.append(name if arg is None else f"{name}({arg})")
+    if len(targets) == 1 and rest:
+        raise StataError(198, f"option {rest[0]} not allowed")
+    s.macros.set_local(targets[0], " ".join(display))
+    if len(targets) == 2:
+        s.macros.set_local(targets[1], " ".join(rest))
+
+
+@command("_parse")
+def cmd_parse(s: "Session", args: str) -> None:
+    from ..lang.syntax import find_top
+    m = re.fullmatch(r"comma\s+(\w+)\s+(\w+)\s*:\s*(\w+)", args.strip())
+    if not m:
+        raise StataError(198, "invalid syntax")
+    left, right, source = m.groups()
+    text = s.macros.get_local(source)
+    i = find_top(text, ",")
+    s.macros.set_local(left, text[:i].rstrip() if i >= 0 else text)
+    s.macros.set_local(right, text[i:] if i >= 0 else "")
+
+
 @command("gettoken")
 def cmd_gettoken(s: "Session", args: str) -> None:
     head, _, opts = args.partition(",")
-    m = re.match(r"^\s*([A-Za-z_]\w*)(?:\s+([A-Za-z_]\w*))?\s*:\s*([A-Za-z_]\w*)\s*$", head)
+    m = re.match(r"^\s*(\w+)(?:\s+(\w+))?\s*:\s*(\w+)\s*$", head)
     if not m:
         raise StataError(198, "invalid syntax")
     first, rest_name, source = m.group(1), m.group(2), m.group(3)
@@ -440,7 +500,10 @@ def cmd_gettoken(s: "Session", args: str) -> None:
     keep_quotes = "quotes" in o or "q" in o
     match_paren = "match" in o or "m" in o
     text = s.macros.get_local(source)
-    token, remainder = _gettoken(text, parse_chars, keep_quotes, match_paren)
+    if "qed" in o:
+        quoted = text.lstrip().startswith(('"', chr(96) + '"'))
+        s.macros.set_local(str(o["qed"]), str(int(quoted)))
+    token, remainder = _gettoken(text, parse_chars, keep_quotes, match_paren, "bind" in o)
     if match_paren:
         target = o.get("match", o.get("m"))
         if isinstance(target, str):
@@ -452,7 +515,7 @@ def cmd_gettoken(s: "Session", args: str) -> None:
         s.macros.set_local(rest_name, remainder)
 
 
-def _gettoken(text: str, parse_chars: str, keep_quotes: bool, match_paren: bool) -> tuple[str, str]:
+def _gettoken(text: str, parse_chars: str, keep_quotes: bool, match_paren: bool, bind: bool = False) -> tuple[str, str]:
     i, n = 0, len(text)
     if " " in parse_chars:
         while i < n and text[i] == " ":
@@ -488,10 +551,20 @@ def _gettoken(text: str, parse_chars: str, keep_quotes: bool, match_paren: bool)
                     break
             j += 1
         return text[i:j + 1], text[j + 1:]
+    if text[i] in parse_chars and text[i:i+2] in (">=", "<=", "==", "!=", "~="):
+        return text[i:i+2], text[i+2:]
     if text[i] in parse_chars and text[i] != " ":
         return text[i], text[i + 1:]
     j = i
-    while j < n and text[j] not in parse_chars and text[j] != '"':
+    level = 0
+    while j < n:
+        if not level and (text[j] in parse_chars or text[j] == '"'):
+            break
+        if bind:
+            if text[j] in "([":
+                level += 1
+            elif text[j] in ")]" and level:
+                level -= 1
         j += 1
     return text[i:j], text[j:]
 
@@ -604,3 +677,12 @@ def _temp_name(s: "Session") -> str:
             return name
 
 
+
+
+@command("_on_colon_parse")
+def cmd_on_colon_parse(s: "Session", args: str) -> None:
+    from ..lang.syntax import find_top
+    i = find_top(args, ":")
+    if i < 0:
+        raise StataError(198, "invalid syntax")
+    s.sret = {"before": args[:i].rstrip(), "after": args[i + 1:].lstrip()}

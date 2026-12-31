@@ -6,6 +6,7 @@ Numbers (1, 1.5, .5, 1e-3), missing values (., .a–.z), quoted strings
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 
 from ..core import missing as M
@@ -30,8 +31,9 @@ class Token:
         return f"{self.kind}:{self.value!r}"
 
 
+_HEX = re.compile(r"([01]\.[0-9a-fA-F]+)X([+-][0-9a-fA-F]{3})")
 _OPS = sorted([
-    "[|", "|]", ":==", ":!=", ":>=", ":<=", ":+", ":-", ":*", ":/", ":^", ":>", ":<", ":&", ":|",
+    "[|", "|]", ":==", ":~=", "~=", ":!=", ":>=", ":<=", ":+", ":-", ":*", ":/", ":^", ":>", ":<", ":&", ":|",
     "==", "!=", ">=", "<=", "&&", "||", "++", "--", "..", "::", "->",
     "+", "-", "*", "/", "^", "'", "#", "!", "?", ":", "=", "<", ">", "&", "|", ",", "\\",
     "(", ")", "[", "]", "{", "}", ";", ".",
@@ -70,6 +72,12 @@ def tokenize(text: str) -> list[Token]:
                 raise MataSyntaxError("unbalanced quotes")
             out.append(Token("str", text[i + 1:j], i))
             i = j + 1
+            continue
+        # Stata's hexadecimal mantissa and signed hexadecimal exponent.
+        if c in "01" and (m := _HEX.match(text, i)):
+            value = float.fromhex(f"0x{m[1]}p{int(m[2], 16)}")
+            out.append(Token("num", value, i))
+            i = m.end()
             continue
         # numbers and missing values
         if c.isdigit() or (c == "." and i + 1 < n and text[i + 1].isdigit()):
@@ -113,7 +121,7 @@ def tokenize(text: str) -> list[Token]:
             continue
         for op in _OPS:
             if text.startswith(op, i):
-                out.append(Token("op", op, i))
+                out.append(Token("op", op.replace("~", "!"), i))
                 i += len(op)
                 break
         else:

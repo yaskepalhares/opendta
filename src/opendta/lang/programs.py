@@ -10,8 +10,8 @@ with `0' = everything after the name and `1', `2', ... = the words.
 
 Each program (and each do-file) opens a Scope, which keeps what must be
 undone on exit: temporary variables, names and files, and the data
-kept by preserve. rclass/sclass programs accumulate the results of
-`return`/`sreturn` and only publish them in r()/s() when they end without an error.
+kept by preserve. rclass programs publish r() on success. sreturn writes
+to the shared s() results immediately.
 """
 
 from __future__ import annotations
@@ -32,6 +32,13 @@ _CLASSES = ("rclass", "eclass", "sclass", "nclass")
 
 
 @dataclass
+class AdoNamespace:
+    """Subprograms and Mata functions private to an autoloaded ado file."""
+    programs: dict[str, Program] = field(default_factory=dict)
+    functions: dict = field(default_factory=dict)
+
+
+@dataclass
 class Program:
     name: str
     lines: list[LogicalLine]
@@ -41,6 +48,7 @@ class Program:
     source: str = ""                     # source .ado file, if any
     options: str = ""
     sortpreserve: bool = False           # restores the sort order of the data at the end
+    namespace: AdoNamespace | None = field(default=None, repr=False)
     plugin: str = ""                     # file named by `program name, plugin using()`
 
 
@@ -50,7 +58,8 @@ class Scope:
     name: str = ""
     program: Program | None = None
     caller_version: float | None = None
-    pending: dict = field(default_factory=dict)      # return/sreturn not yet published
+    held_estimates: list[str] = field(default_factory=list)
+    pending: dict = field(default_factory=dict)      # return values not yet published
     tempvars: list[str] = field(default_factory=list)
     tempnames: list[str] = field(default_factory=list)
     tempfiles: list[Path] = field(default_factory=list)
@@ -131,8 +140,6 @@ def call_program(s: "Session", prog: Program, args: str) -> None:
     if ok:
         if prog.kind == "rclass":
             s.r = scope.pending
-        elif prog.kind == "sclass":
-            s.sret = scope.pending
 
 
 def _mark_order(s: "Session") -> tuple[str, list[str]]:

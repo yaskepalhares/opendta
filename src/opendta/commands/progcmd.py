@@ -2,7 +2,7 @@
 
 r() of an rclass program only changes when it ends without an error: `return`
 writes to an accumulator of the scope, published at the end (lang/programs.py).
-e() changes immediately, as in Stata, and s() follows the same rule as r() for sclass.
+e() and s() change immediately, as in Stata.
 """
 
 from __future__ import annotations
@@ -89,7 +89,8 @@ def _pending(s: "Session", kind: str) -> dict:
     if sc is None or sc.program is None or sc.program.kind != kind:
         letter = {"rclass": "r", "sclass": "s"}[kind]
         raise StataError(151, f"non {letter}-class program may not set {letter}()")   # VERIFY
-    return sc.pending
+    # VERIFY: nested sclass calls share results immediately (compat 2023).
+    return s.sret if kind == "sclass" else sc.pending
 
 
 def _store_cmd(s: "Session", args: str, kind: str) -> None:
@@ -146,6 +147,8 @@ def cmd_sreturn(s: "Session", args: str) -> None:
 @command("ereturn", "eret")
 def cmd_ereturn(s: "Session", args: str) -> None:
     sub, _, rest = args.strip().partition(" ")
+    if sub.endswith(","):
+        sub, rest = sub[:-1], ", " + rest
     if sub in ("list", "li", "l"):
         _results_list(s, s.e, "e")
         return

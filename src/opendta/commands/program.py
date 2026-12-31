@@ -243,6 +243,12 @@ def cmd_confirm(s: "Session", args: str) -> None:
     m = re.match(r"^(mat(?:r|ri|rix)?|sca(?:l|la|lar)?)\s+(\S+)$", t)
     if m:
         kind, where = ("matrix", getattr(s, "matrices", {})) if m.group(1).startswith("mat") else ("scalar", s.scalars)
+        result = re.fullmatch(r"([er])\((\w+)\)", m.group(2))
+        if result:
+            from .matrix import Matrix
+            value = (s.e if result[1] == "e" else s.r).get(result[2])
+            if isinstance(value, Matrix if kind == "matrix" else (float, int)):
+                return
         if m.group(2) not in where:
             raise StataError(111, f"{kind} {m.group(2)} not found")
         return

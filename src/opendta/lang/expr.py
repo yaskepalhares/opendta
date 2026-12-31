@@ -296,7 +296,7 @@ class Parser:
                     return expr
                 finally:
                     self.scalar_only = previous
-            if name in _RAW_ARG_FUNCS:
+            if name in _RAW_ARG_FUNCS or name in ("d", "td"):
                 self.advance()
                 start = self.tok.pos
                 depth = 1
@@ -309,7 +309,14 @@ class Parser:
                     elif tk.kind == "op" and tk.value == ")":
                         depth -= 1
                 end = self.toks[self.i - 1].pos
-                return Call(name, [], raw=self.text[start:end].strip())
+                raw = self.text[start:end].strip()
+                if name in ("d", "td"):
+                    from ..core.stdate import daily
+                    value = daily(raw.removeprefix('"').removesuffix('"'), "DMY")
+                    if value is None:
+                        raise StataError(198, f"{name}({raw}) invalid")
+                    return Num(value)
+                return Call(name, [], raw=raw)
             self.advance()
             args: list[Node] = []
             if not (self.tok.kind == "op" and self.tok.value == ")"):
@@ -350,7 +357,7 @@ class Parser:
 
 
 # functions whose 1st argument is the name of a matrix (see commands/matrix.py)
-MATRIX_FUNCS = {"rowsof", "colsof", "el", "trace", "det", "issymmetric", "rownumb",
+MATRIX_FUNCS = {"rowsof", "colsof", "diag0cnt", "el", "trace", "det", "issymmetric", "rownumb",
                 "colnumb", "matmissing", "mreldif"}
 
 

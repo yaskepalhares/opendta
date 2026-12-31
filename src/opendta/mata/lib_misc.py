@@ -100,3 +100,47 @@ def _smallestdouble(eng, v, r):
 @lib("pi", 0)
 def _pi(eng, v, r):
     return real(math.pi)
+
+
+@lib("findfile", 1, 2)
+def _findfile(eng, v, r):
+    from ..lang.adopath import find_file
+    path = v[1].str_scalar().split(";") if len(v) == 2 else None
+    hits = find_file(eng.s, v[0].str_scalar(), path=path)
+    return string(str(hits[0]) if hits else "")
+
+
+@lib("fopen", 2)
+def _fopen(eng, v, r):
+    from pathlib import Path
+    name, mode = (a.str_scalar() for a in v)
+    if mode != "r":
+        raise MataError(3498, "only read mode is supported")
+    i = 0
+    while i in eng.files:
+        i += 1
+    try:
+        eng.files[i] = Path(name).expanduser().open(encoding="utf-8-sig", errors="replace")
+    except FileNotFoundError:
+        raise MataError(601, "file not found") from None
+    except OSError:
+        raise MataError(603, "file could not be opened") from None
+    return real(float(i))
+
+
+@lib("fget", 1)
+def _fget(eng, v, r):
+    from .values import empty
+    f = eng.files.get(int_arg(v[0]))
+    if f is None:
+        raise MataError(3601, "invalid file handle")
+    line = f.readline()
+    return string(line.rstrip("\r\n")) if line else empty("string")
+
+
+@lib("fclose", 1)
+def _fclose(eng, v, r):
+    f = eng.files.pop(int_arg(v[0]), None)
+    if f is None:
+        raise MataError(3601, "invalid file handle")
+    f.close()

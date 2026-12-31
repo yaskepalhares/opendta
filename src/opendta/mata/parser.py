@@ -79,9 +79,16 @@ class IncDec:
 
 
 @dataclass
+class PointerCall:
+    pointer: object
+    args: list
+
+
+@dataclass
 class Call:
     func: str
     args: list
+    global_call: bool = False
 
 
 @dataclass
@@ -291,6 +298,11 @@ class Parser:
 
     # statements --------------------------------------------------------------
     def statement(self, top: bool = False):
+        if self.at("(") and self.peek().value == "void":
+            self.take()
+            self.take()
+            self.expect(")")
+            return ExprStmt(self.expression())
         t = self.tok
         if t.kind == "eof":
             raise MataSyntaxError("statement expected", incomplete=True)
@@ -303,6 +315,11 @@ class Parser:
             return Empty()
         if t.kind == "id":
             kw = t.value
+            if kw == "pragma" and self.peek().value in ("unset", "unused"):
+                self.take()
+                self.take()
+                self.take()
+                return Empty()
             if kw == "if":
                 self.take()
                 self.expect("(")
@@ -366,7 +383,7 @@ class Parser:
                     v = self.expression()
                     self.expect(")")
                     return Return(v)
-                if self.tok.kind == "eof" or self.at(";", "}"):
+                if self.tok.kind == "eof" or self.at(";", "}") or "\n" in self.text[t.pos:self.tok.pos]:
                     return Return(None)
                 return Return(self.expression())
             if kw == "else":
@@ -374,6 +391,8 @@ class Parser:
             if kw == "struct" and self.peek().kind == "id" and self.peek(2).kind == "op" \
                     and self.peek(2).value == "{" and top:
                 return self.struct_def()
+            if top and kw in ("class", "struct") and self.peek().kind == "id" and self.peek(2).kind == "eof":
+                raise MataSyntaxError("{ expected", incomplete=True)
             if kw == "class" and self.peek().kind == "id" and top and (
                     (self.peek(2).kind == "op" and self.peek(2).value == "{")
                     or (self.peek(2).kind == "id" and self.peek(2).value == "extends")):
@@ -451,6 +470,8 @@ class Parser:
                 spec = self._type_spec()
                 if spec is None:
                     return False
+            if self.at_id("function"):
+                self.take()
             if self.tok.kind != "id":
                 return False
             self.take()
@@ -491,6 +512,8 @@ class Parser:
             rt, ro = "transmorphic", "matrix"
         else:
             rt, ro = self._type_spec()
+            if self.at_id("function"):
+                self.take()
         name = self.take().value
         if self.at("::"):
             self.take()
@@ -517,7 +540,7 @@ class Parser:
             raise MataSyntaxError("{ expected", incomplete=True)
         self.in_function = True
         try:
-            body = self.block()
+            body = self.block() if self.at("{") else Block([self.statement()])
         finally:
             self.in_function = False
         src = self.text[start:self.toks[self.i - 1].pos + 1]
@@ -569,8 +592,8 @@ class Parser:
                 w = self.take().value
                 static |= w == "static"
                 virtual |= w == "virtual"
-            spec = self._type_spec()
-            if spec is None or self.tok.kind != "id":
+            spec = self._type_spec() or ("transmorphic", "matrix")
+            if self.tok.kind != "id":
                 raise MataSyntaxError("invalid class definition")
             name = self.take().value
             if self.at("("):
@@ -645,6 +668,8 @@ class Parser:
     def _binary(self, sub, ops):
         left = sub()
         while self.tok.kind == "op" and self.tok.value in ops:
+            if (self.at("*") or (self.at("::") and self.peek().kind == "id")) and "\n" in self.text[self.toks[self.i - 1].pos:self.tok.pos]:
+                break
             op = self.take().value
             if self.tok.kind == "eof":
                 raise MataSyntaxError("invalid expression", incomplete=True)
@@ -721,6 +746,8 @@ class Parser:
             if self.at("'"):
                 self.take()
                 node = Transpose(node)
+            elif isinstance(node, Deref) and self.at("(") and "\n" not in self.text[self.toks[self.i-1].pos:self.tok.pos]:
+                node = PointerCall(node.operand, self._call_args())
             elif self.at("["):
                 self.take()
                 self.no_comma += 1
@@ -749,7 +776,7 @@ class Parser:
             elif self.at("->") or (self.at(".") and self.peek().kind == "id"):
                 arrow = self.take().value == "->"
                 name = self.take().value
-                if self.at("("):
+                if self.at("(") and "\n" not in self.text[self.toks[self.i-1].pos:self.tok.pos]:
                     node = MethodCall(node, name, self._call_args(), arrow)
                 else:
                     node = Member(node, name, arrow=arrow)
@@ -757,6 +784,8 @@ class Parser:
                 return node
 
     def _sub_index(self):
+        if self.at(",", "]"):
+            return None
         if self.tok.kind == "num" and self.tok.value >= 8.98846567431158e307 \
                 and self.peek().kind == "op" and self.peek().value in (",", "]"):
             self.take()
@@ -764,6 +793,12 @@ class Parser:
         return self.expression()
 
     def primary(self):
+        if self.at("::") and self.peek().kind == "id":
+            self.take()
+            name = self.take().value
+            if not self.at("("):
+                raise MataSyntaxError("invalid expression")
+            return Call(name, self._call_args(), global_call=True)
         t = self.tok
         if t.kind == "num":
             self.take()
@@ -773,7 +808,7 @@ class Parser:
             return Str(str(t.value))
         if t.kind == "id":
             self.take()
-            if self.at("("):
+            if self.at("(") and "\n" not in self.text[t.pos:self.tok.pos]:
                 self.take()
                 args = []
                 self.no_comma += 1

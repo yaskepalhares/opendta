@@ -294,23 +294,23 @@ def _meanvariance(eng, v, r):
     return real(np.vstack([_mean(eng, v, r).a, _variance(eng, v, r).a]))
 
 
-@lib("cross", 2, 4)
+@lib("cross", 2, 5)
 def _cross(eng, v, r):
-    """cross(X, Z), cross(X, w, Z): X'Z (or X'diag(w)Z); rows with missing values
-    in X or Z are left out."""
-    if len(v) == 2:
-        X, Z, w = real_arg(v[0]), real_arg(v[1]), None
-    elif len(v) == 3:
-        X, w, Z = real_arg(v[0]), real_arg(v[1]), real_arg(v[2])
-    else:
-        raise MataError(3001, "expected 2 or 3 arguments")
-    if X.shape[0] != Z.shape[0]:
+    """Weighted cross product, with optional constant columns on either side."""
+    constant = len(v) >= 4
+    x, z = real_arg(v[0]), real_arg(v[-2 if constant else -1])
+    w = real_arg(v[len(v)//2]) if len(v) % 2 else np.ones((1, 1))
+    sizes = {a.shape[0] for a in (x, z, w) if a.size != 1}
+    if len(sizes) > 1 or w.shape[1] != 1:
         raise conformability()
-    ok = _complete_rows(X, Z)
-    W = np.ones((X.shape[0], 1)) if w is None else (np.full((X.shape[0], 1), w[0, 0]) if w.size == 1
-                                                     else w.reshape(-1, 1))
-    ok &= ~np.any(W >= SYS, axis=1)
-    return real((W[ok] * X[ok]).T @ Z[ok])
+    n = next(iter(sizes), 1)
+    x, z, w = [np.broadcast_to(a, (n, a.shape[1])) for a in (x, z, w)]
+    if constant and v[1].real_scalar():
+        x = np.column_stack((x, np.ones(n)))
+    if constant and v[-1].real_scalar():
+        z = np.column_stack((z, np.ones(n)))
+    ok = _complete_rows(x, z, w)
+    return real((w[ok] * x[ok]).T @ z[ok])
 
 
 LIBRARY["quadcross"] = LIBRARY["cross"]
@@ -323,6 +323,9 @@ def _crossdev(eng, v, r):
         return real((X - x).T @ (Z - z))
     X, x, w, Z, z = (real_arg(a) for a in v)
     return real(((X - x) * w.reshape(-1, 1)).T @ (Z - z))
+
+
+LIBRARY["quadcrossdev"] = LIBRARY["crossdev"]
 
 
 @lib("runningsum", 1)
@@ -345,6 +348,13 @@ def _is_miss(v: MV) -> np.ndarray:
     if v.t == "real":
         return v.a >= SYS
     return np.zeros(v.a.shape, dtype=bool)
+
+
+@lib("missingof", 1)
+def _missingof(eng, v, r):
+    if v[0].t == "string":
+        return string("")
+    return real(SYS)
 
 
 @lib("missing", 1)
@@ -513,6 +523,14 @@ def _sort_in_place(eng, v, r):
     return None
 
 
+@lib("invorder", 1)
+def _invorder(eng, v, r):
+    a = real_arg(v[0])
+    if 1 not in a.shape or not np.array_equal(np.sort(a.ravel()), np.arange(1, a.size + 1)):
+        raise MataError(3300, "argument out of range")
+    return real((np.argsort(a.ravel()) + 1).reshape(a.shape))
+
+
 @lib("order", 2)
 def _order(eng, v, r):
     return real((_sort_order(v[0], real_arg(v[1])) + 1.0).reshape(-1, 1))
@@ -542,3 +560,67 @@ def _jumble(eng, v, r):
     X = v[0]
     u = rng.RNG.uniform(X.rows)
     return MV(X.a[np.argsort(u, kind="stable")].copy(), X.t)
+
+
+@lib("diag0cnt", 1)
+def _diag0cnt(eng, v, r):
+    return real(float(np.count_nonzero(np.diag(real_arg(v[0])) == 0)))
+
+
+@lib("panelsetup", 2)
+def _panelsetup(eng, v, r):
+    col = v[1].int_scalar()
+    if not 1 <= col <= v[0].cols:
+        raise MataError(3301, "subscript invalid")
+    key = v[0].a[:, col - 1]
+    if not len(key):
+        return real(np.empty((0, 2)))
+    edges = np.flatnonzero(key[:-1] != key[1:]) + 1
+    return real(np.column_stack((np.r_[1, edges + 1], np.r_[edges, len(key)])))
+
+
+@lib("panelsubmatrix", 3)
+def _panelsubmatrix(eng, v, r):
+    i, info = v[1].int_scalar(), real_arg(v[2])
+    if info.shape[1] != 2 or not 1 <= i <= len(info):
+        raise MataError(3301, "subscript invalid")
+    start, end = info[i - 1]
+    if not 1 <= start <= end <= v[0].rows:
+        raise MataError(3301, "subscript invalid")
+    return MV(v[0].a[int(start)-1:int(end)].copy(), v[0].t)
+
+
+@lib("panelsum", 2, 3)
+def _panelsum(eng, v, r):
+    x, info = real_arg(v[0]), real_arg(v[-1])
+    if info.shape[1] != 2:
+        raise conformability()
+    if len(v) == 3:
+        w = real_arg(v[1])
+        if w.shape not in ((1, 1), (len(x), 1)):
+            raise conformability()
+        x = x * w
+    x = zero_missing(x)
+    result = np.empty((len(info), x.shape[1]))
+    for i, (start, end) in enumerate(info):
+        if not 1 <= start <= end <= len(x):
+            raise MataError(3301, "subscript invalid")
+        result[i] = x[int(start)-1:int(end)].sum(axis=0)
+    return real(result)
+
+
+@lib("cond", 1, 2)
+def _cond(eng, v, r):
+    a = real_arg(v[0])
+    p = v[1].real_scalar() if len(v) == 2 else 2
+    try:
+        if p == 0:
+            return real(np.linalg.norm(a) * np.linalg.norm(np.linalg.inv(a)))
+        return real(clean(np.linalg.cond(a, np.inf if p >= SYS else p)))
+    except np.linalg.LinAlgError:
+        return real(SYS)
+
+
+@lib("anyof", 2)
+def _anyof(eng, v, r):
+    return real(float(np.any(v[0].a == v[1].scalar())))
