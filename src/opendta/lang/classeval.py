@@ -549,7 +549,9 @@ class Evaluator:
                     cs.release_cell(v.items.pop(n))
                 v.top = n - 1
         elif name == "Arrpush":
-            v.items[v.nels() + 1] = Cell(self.value_of(a))
+            from .words import strip_outer_quotes
+            # VERIFY: Arrpush stores display fragments as text (compat 2025).
+            v.items[v.nels() + 1] = Cell(strip_outer_quotes(a))
 
     # -- macro expansion --------------------------------------------------------------------------
     def text(self, inner: str) -> str:

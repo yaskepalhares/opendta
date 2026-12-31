@@ -25,6 +25,12 @@ if TYPE_CHECKING:
     from ..session import Session
 
 
+@command("_getfilename")
+def cmd_getfilename(s: "Session", args: str) -> None:
+    path = strip_outer_quotes(strip_outer_quotes(args.strip()).strip())
+    s.r = {"filename": path.rsplit("/", 1)[-1]}
+
+
 def dta_path(text: str) -> Path:
     t = strip_outer_quotes(text.strip())
     if not t:

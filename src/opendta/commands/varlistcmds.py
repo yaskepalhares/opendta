@@ -7,6 +7,7 @@ ones. The terms and their columns come from estimation/fvars.py, the same ones t
 """
 
 from __future__ import annotations
+import re
 
 from typing import TYPE_CHECKING
 
@@ -124,9 +125,31 @@ def _terms(s: "Session", text: str) -> list[fvars.Term]:
     return terms
 
 
+@command("_ms_parse_parts")
+def cmd_ms_parse_parts(s: "Session", args: str) -> None:
+    term = args.strip()
+    m = re.fullmatch(r"(?:(\d*)([bcon]*)\.)?([a-zA-Z_]\w*)", term)
+    if not m:
+        raise StataError(198, "invalid syntax")
+    level, op, name = m.groups()
+    s.r = {"name": name, "type": "factor" if level else "variable",
+           "omit": float("o" in (op or "") or op == "b")}
+    if level:
+        s.r.update(level=float(level), base=float("b" in op), op=level + op)
+
+
+@command("unopvarlist")
+def cmd_unopvarlist(s: "Session", args: str) -> None:
+    terms = fvars.expand_fv(s.data, args)
+    s.r = {"varlist": " ".join(dict.fromkeys(c.var for t in terms for c in t.comps))}
+
+
 @command("fvexpand")
 def cmd_fvexpand(s: "Session", args: str) -> None:
     p = parse_standard(args)
+    if not p.varlist.strip():
+        s.r = {}
+        return
     terms = _terms(s, p.varlist)
     cols = fvars.build_design(s.data, terms, touse(s, p))
     s.r = {"varlist": " ".join(c.name for c in cols)}

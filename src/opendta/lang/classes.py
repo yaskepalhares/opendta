@@ -182,6 +182,10 @@ class ClassSystem:
             return self.defs[name]
         from .adopath import find_file
         hits = find_file(self.s, f"{name}.class")
+        if not hits and name == "_tab":
+            from .tab import table_class
+            self.defs[name] = table_class()
+            return self.defs[name]
         if not hits:
             raise StataError(111, f"class {name} not found")          # VERIFY
         if name in self._loading:
@@ -389,6 +393,9 @@ class ClassSystem:
     def call(self, cell: Cell, owner: ClassDef, prog: Program, args: str, *,
              oncopy_src: str = "") -> object:
         from .programs import call_program
+        if owner.path == "<built-in>":
+            from .tab import table_call
+            return table_call(self.s, cell.value.members, prog.name, args)
         frame = Frame(cell, owner, oncopy_src=oncopy_src)
         self.ctx.append(frame)
         try:
