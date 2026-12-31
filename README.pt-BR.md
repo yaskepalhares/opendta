@@ -12,6 +12,7 @@ O OpenDTA roda do-files escritos para o Stata 14, lê e grava bases `.dta` e tem
 - [O que o OpenDTA faz](docs/features.pt-BR.md)
 - [Roadmap e os comandos que ainda faltam](ROADMAP.pt-BR.md)
 - [Testar e comparar com o Stata](docs/testing.pt-BR.md)
+- [Kernel do Jupyter (prévia)](docs/jupyter.pt-BR.md)
 - [Desenvolvimento](docs/development.pt-BR.md)
 - [Política de desenvolvimento (sala limpa)](docs/clean-room-policy.pt-BR.md)
 
