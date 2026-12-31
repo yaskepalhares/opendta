@@ -93,7 +93,9 @@ class Sample:
             mask &= restrict
         extra = fvars.expand_fv(ds, extra_vars) if extra_vars.strip() else []
         bad = fvars.term_missing(ds, dep_terms + self.terms + extra)
-        mask &= ~bad
+        # svy, subpop() keeps selected out-of-domain rows for the design.
+        self.selection = mask
+        mask = mask & ~bad
         self.w, self.wtype, mask = get_weights(s, p, mask, weights)
         self.mask = mask
         self.constant = not self.o.get("noconstant")

@@ -68,28 +68,35 @@ def svy_model(s: "Session", cmd: str, args: str, svyopts: str) -> None:
     smp = Sample(s, args, opts_spec={"or": 2, "irr": 3, "nolog": 4, "coef": 4, "noheader": 6},
                  weights=("pweight",))
     out = s.output
-    dd = DesignData(s, d, np.ones(ds.nobs, bool), vce=so.get("vce"), mse=so.get("mse"),
-                    hadamard=so.get("hadamard"), fay=so.get("fay"))
     subpop = subpop_mask(s, str(so["subpop"])) if so.get("subpop") else None
-    inside_all = smp.mask & dd.mask & (subpop if subpop is not None else True)
-    full = dd.mask
-    inside = inside_all[full]
-    # columns evaluated on all design observations (zeros outside the sample)
-    est_mask = smp.mask & dd.mask
-    if not est_mask.any():
+    # VERIFY (compat 2021): retain out-of-domain PSUs even if their model
+    # variables are missing. Within the domain only complete cases contribute.
+    design = smp.mask if subpop is None else smp.mask | (smp.selection & ~subpop)
+    dd = DesignData(s, d, design, vce=so.get("vce"), mse=so.get("mse"),
+                    hadamard=so.get("hadamard"), fay=so.get("fay"))
+    est_mask = dd.mask
+    fit_mask = est_mask if subpop is None else est_mask & subpop
+    inside = fit_mask[est_mask]
+    if not inside.any():
         raise StataError(2000, "no observations")
     w = dd.w * inside
     out.write(f"\n(running {cmd} on estimation sample)\n", "text")
-    cols = fvars.build_design(ds, smp.terms, full, constant=smp.constant)
-    notes = fvars.drop_collinear([c for c in cols], smp.constant, None)
+    # Expand factors and check rank before padding scores to the survey design.
+    # A numeric missing code in a cross-product can overflow and drop a regressor.
+    cols = (smp.cols if np.array_equal(fit_mask, smp.mask)
+            else fvars.build_design(ds, smp.terms, fit_mask, constant=smp.constant))
+    notes = fvars.drop_collinear(cols, smp.constant)
     for nm in notes:
         out.write(f"note: {nm} omitted because of collinearity\n", "text")
     est_cols = [c for c in cols if c.values is not None]
-    n = int(full.sum())
-    Xc = [np.where(inside, c.values, 0.0) for c in est_cols]
-    X = np.column_stack(Xc + ([np.ones(n)] if smp.constant else [])) if (Xc or smp.constant) else np.zeros((n, 0))
-    yv = fvars.comp_values(ds, smp.depcomp)[full]
-    y = np.where(inside & (yv < SYS), yv, 0.0)
+    N = dd.n
+    X = np.zeros((N, len(est_cols) + int(smp.constant)))
+    for j, col in enumerate(est_cols):
+        X[inside, j] = col.values
+    if smp.constant:
+        X[:, -1] = 1
+    y = np.zeros(N)
+    y[inside] = fvars.comp_values(ds, smp.depcomp)[fit_mask]
     k = X.shape[1]
 
     def fit(wv):
@@ -108,7 +115,7 @@ def svy_model(s: "Session", cmd: str, args: str, svyopts: str) -> None:
         if cmd in ("logit", "logistic", "probit", "cloglog"):
             yb = (y != 0).astype(float)
             if cmd == "cloglog":
-                fun, scores = _cloglog(yb, X, wv, np.zeros(n))
+                fun, scores = _cloglog(yb, X, wv, np.zeros(N))
             else:
                 fun, scores = (_probit if cmd == "probit" else _logit)(yb, X, wv)
             p0 = float(wv @ yb) / wv.sum()
@@ -117,7 +124,7 @@ def svy_model(s: "Session", cmd: str, args: str, svyopts: str) -> None:
                 b0[-1] = (np.log(p0 / (1 - p0)) if cmd == "logit" or cmd == "logistic"
                           else np.log(-np.log(1 - p0)) if cmd == "cloglog" else st.norm.ppf(p0))
         else:
-            fun, scores = _poisson(y, X, wv, np.zeros(n))
+            fun, scores = _poisson(y, X, wv, np.zeros(N))
             b0 = np.zeros(k)
             if smp.constant:
                 b0[-1] = np.log(float(wv @ y) / wv.sum())
@@ -135,7 +142,7 @@ def svy_model(s: "Session", cmd: str, args: str, svyopts: str) -> None:
     else:
         V = dd.variance(Z)
     V = (V + V.T) / 2
-    srs = srs_variances(Z, w, dd, int((smp.mask & dd.mask).sum()))
+    srs = srs_variances(Z, w, dd, N)
     df = dd.df
     slopes = list(range(len(est_cols)))
     F, df1, df2 = _adjusted_F(b, V, slopes, df)
@@ -163,8 +170,7 @@ def svy_model(s: "Session", cmd: str, args: str, svyopts: str) -> None:
         # e(b) of svy: poisson/logit has the equation named after the depvar ([pc]ano in lincom
         # and test, compat 2004); svy: regress has none
         est.eqnames = [smp.depname] * kk
-    N = int(est_mask.sum())
-    pop = float(dd.w[est_mask[full]].sum())
+    pop = float(dd.w.sum())
     est.extra = dict(N=N, pop=pop, df=df, F=F, df1=df1, df2=df2, strata=dd.n_strata, psu=dd.n_psu, n_rep=n_rep,
                      sub=(int(inside.sum()), float(w.sum())) if subpop is not None else None, **extra)
     est.display = _display
