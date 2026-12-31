@@ -194,3 +194,48 @@ def test_ado_autoload_which_findfile(run, tmp_path):
     assert run.rc == 199
     out = run("adopath")
     assert "(PLUS)" in out and str(tmp_path) in out
+
+
+def test_caller_is_the_callers_version_even_after_version_changes(run):
+    out = run("""program define child
+    version 9
+    display _caller() " " c(version)
+end
+program define parent
+    version 11
+    child
+    display _caller() " " c(version)
+end
+version 13: parent""")
+    assert run.rc == 0
+    assert out.strip().splitlines() == ["11 9", "13 11"]
+    assert run.eval("c(version)") == 14
+    run("program define failver\nversion 10\nexit 198\nend\nfailver")
+    assert run.rc == 198 and run.eval("c(version)") == 14
+    run("display _caller(1)")
+    assert run.rc == 198
+
+
+def test_include_adopath_loads_mata_in_current_scope(run, tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    plus = tmp_path / "extra ado"
+    (plus / "u").mkdir(parents=True)
+    (plus / "u" / "unit.mata").write_text(
+        "mata: mata set matastrict on\nmata: marker = 5\n"
+        'mata: st_local("answer", strofreal(marker))\nmata: mata drop marker\n',
+        encoding="utf-8")
+    run(f'sysdir set PLUS "{plus}"')
+    run('include "unit.mata"')
+    assert run.rc == 601
+    run('include "unit.mata", adopath')
+    assert run.rc == 0
+    assert run("display `answer'").strip() == "5"
+    run("mata: marker")
+    assert run.rc == 3499
+    run("include unit.mata,adopath")
+    assert run.rc == 0
+    (plus / "u" / "unit.do").write_text("local answer 88\n", encoding="utf-8")
+    run("include unit, ado")
+    assert run.rc == 0 and run("display `answer'").strip() == "88"
+    run("include unit, ad")
+    assert run.rc == 198

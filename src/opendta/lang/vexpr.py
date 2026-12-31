@@ -284,6 +284,8 @@ def evaluate_vec(node: Node, ctx: VectorContext) -> Any:
     if isinstance(node, Str):
         return node.value
     if isinstance(node, Name):
+        if node.scalar_only:
+            return ctx.s.context.resolve_result("scalar", node.name)
         return ctx.name(node.name)
     if isinstance(node, Call):
         if node.name in _RAW_ARG_FUNCS:

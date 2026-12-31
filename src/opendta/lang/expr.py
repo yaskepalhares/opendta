@@ -155,6 +155,7 @@ class Str(Node):
 @dataclass
 class Name(Node):
     name: str
+    scalar_only: bool = False
 
 
 @dataclass
@@ -197,7 +198,7 @@ _UMINUS_BP = 60
 _NOT_BP = 80
 
 # functions whose argument is a name, not an expression: r(mean), e(N), c(pi)
-_RAW_ARG_FUNCS = {"r", "e", "c", "s"}
+_RAW_ARG_FUNCS = {"r", "e", "c", "s", "_caller"}
 # _b[x], _se[x]: the index is a name
 _RAW_SUBSCRIPTS = {"_b", "_se", "_coef"}
 _EQ_COEF = re.compile(r"\[([^\]\[]+)\]\s*(?:(_b|_se|_coef)\[([^\]]*)\]|([A-Za-z_][\w.#]*))")
@@ -208,6 +209,7 @@ class Parser:
         self.text = text
         self.toks = tokenize(text, stop_on_unknown=stop_on_unknown)
         self.i = 0
+        self.scalar_only = False
 
     # -- utilidades ----------------------------------------------------
     @property
@@ -282,6 +284,18 @@ class Parser:
         name = t.value
         nxt = self.tok
         if nxt.kind == "op" and nxt.value == "(":
+            if name == "scalar":
+                # scalar(expr) changes name lookup throughout the expression.
+                # In particular, do not evaluate a same-named variable first.
+                self.advance()
+                previous = self.scalar_only
+                self.scalar_only = True
+                try:
+                    expr = self.parse_expr()
+                    self.expect_op(")")
+                    return expr
+                finally:
+                    self.scalar_only = previous
             if name in _RAW_ARG_FUNCS:
                 self.advance()
                 start = self.tok.pos
@@ -329,8 +343,10 @@ class Parser:
                 self.expect_op("]")
                 return Subscript(name, idx, idx2)
             self.expect_op("]")
+            if self.scalar_only:
+                raise StataError(111, f"{name} not found")
             return Subscript(name, idx)
-        return Name(name)
+        return Name(name, self.scalar_only and name not in ("_n", "_N", "_pi", "_rc"))
 
 
 # functions whose 1st argument is the name of a matrix (see commands/matrix.py)
@@ -370,6 +386,8 @@ def evaluate(node: Node, ctx: Context) -> Value:
     if isinstance(node, Str):
         return node.value
     if isinstance(node, Name):
+        if node.scalar_only:
+            return ctx.resolve_result("scalar", node.name)
         return ctx.resolve_name(node.name)
     if isinstance(node, Call):
         if node.name in _RAW_ARG_FUNCS:

@@ -20,6 +20,11 @@ def cmd_mata(s: "Session", args: str) -> None:
     text = args.strip()
     if text.startswith(":"):
         text = text[1:].strip()
+        # A one-line Mata statement can itself be a Mata command, as in
+        # mata: mata set matastrict on or mata: mata drop x.
+        words = text.split()
+        if len(words) >= 2 and words[0] == "mata" and words[1] in _SUBCOMMANDS:
+            text = text.split(None, 1)[1]
     if not text:
         return
     first = text.split()[0]
