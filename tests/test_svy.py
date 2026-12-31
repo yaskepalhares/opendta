@@ -62,3 +62,42 @@ def test_requires_svyset(run):
     run("clear\nset obs 5\ngen y = _n")
     out = run("svy: mean y")
     assert "svyset" in out and run.rc == 119
+
+
+@pytest.mark.parametrize("cmd,dep", [("regress", "imc"), ("logit", "d"), ("probit", "d"),
+                                     ("cloglog", "d"), ("poisson", "count")])
+def test_svy_rank_check_uses_complete_cases(run, cmd, dep):
+    run(DATA + """
+gen double x = mod(_n, 13)/10
+gen d = mod(_n*3, 11) < 3 + 2*x
+gen count = mod(_n, 5) + (x > .6)
+replace x = .a if mod(_n, 17) == 0
+""")
+    fit = f"quietly svy: {cmd} {dep} x"
+    with np.errstate(over="raise", invalid="raise"):
+        run(fit)
+    assert run.rc == 0
+    b, se = run.eval("_b[x]"), run.eval("_se[x]")
+    assert se > 0 and run.eval("e(N)") == 189
+    run("drop if missing(x)\n" + fit)
+    assert run.rc == 0
+    assert run.eval("_b[x]") == pytest.approx(b)
+    assert run.eval("_se[x]") == pytest.approx(se)
+
+
+def test_svy_rank_and_psus_with_subpopulation(run):
+    run(DATA + """
+gen domain = upa != 20
+gen x = mod(_n, 7)
+replace x = . if upa == 1 | !domain
+gen twice = 2*x
+quietly svy, subpop(domain): regress imc x twice
+""")
+    assert run.rc == 0
+    assert run.eval("e(N)") == 190
+    assert run.eval("e(N_sub)") == 180
+    assert run.eval("e(N_psu)") == 19
+    assert run.eval("e(df_r)") == 15
+    assert run.eval("_se[twice]") > 0 and run.eval("_se[x]") == 0
+    run("quietly svy, subpop(domain): regress imc x if upa != 20")
+    assert run.rc == 0 and run.eval("e(N_psu)") == 18

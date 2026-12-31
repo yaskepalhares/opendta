@@ -312,3 +312,28 @@ def test_xtdpd_artests_and_hascons(run):
     run("quietly xtdpd y L.y x one, dgmmiv(y) lgmmiv(y) div(x) liv(one) hascons")
     # the constant regressor is dropped as collinear and the model has _cons (compat 1914)
     assert run.rc == 0 and run.session.e["b"].colnames == ["L.y", "x", "_cons"]
+
+
+def test_ivregress_cluster_small_correction_and_df(run):
+    run(PANEL)
+    fit = "ivregress 2sls y x1 (x2 = z), vce(cluster id)"
+    run("quietly " + fit)
+    assert run.rc == 0
+    # Direct cluster sandwich for this just-identified system.
+    y, x1, x2, z, ids = (run.session.data.get(v).data.astype(float)
+                         for v in ("y", "x1", "x2", "z", "id"))
+    X = np.column_stack((x2, x1, np.ones(len(y))))
+    Z = np.column_stack((z, x1, np.ones(len(y))))
+    A = np.linalg.inv(Z.T @ X)
+    residual = y - X @ (A @ Z.T @ y)
+    scores = np.array([Z[ids == i].T @ residual[ids == i] for i in np.unique(ids)])
+    V = A @ scores.T @ scores @ A.T
+    np.testing.assert_allclose(run.session.e["V"].data, V, rtol=1e-8)
+    out = run(fit + " small")
+    assert run.rc == 0 and run.eval("e(df_r)") == 29
+    assert "F(2, 29)" in out
+    np.testing.assert_allclose(run.session.e["V"].data, V * (30 / 29) * (239 / 237), rtol=1e-8)
+    run("quietly ivregress 2sls y x1 (x2 = z), small")
+    assert run.rc == 0 and run.eval("e(df_r)") == 237
+    run("gen one = 1\nquietly ivregress 2sls y x1 (x2 = z), vce(cluster one) small")
+    assert run.rc == 504

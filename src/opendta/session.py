@@ -171,6 +171,14 @@ class EvalContext:
             m = esample(self.s)
             return 1.0 if len(m) and m[0] else 0.0
         s = self.s
+        if kind == "scalar":
+            if raw not in s.scalars:
+                raise StataError(111, f"{raw} not found")
+            return s.scalars[raw]
+        if kind == "_caller":
+            if raw:
+                raise StataError(198, "invalid syntax")
+            return s.scopes[-1].caller_version if s.scopes else s.creturn("stata_version")
         if kind == "c":
             return s.creturn(raw, strict=True)
         store = {"r": s.r, "e": s.e, "s": s.sret}[kind]
@@ -182,8 +190,6 @@ class EvalContext:
         return M.SYSMISS
 
     def call_function(self, name: str, args: list[Value]) -> Value:
-        if name == "scalar" and len(args) == 1:
-            raise StataError(198, "invalid syntax")
         return F.call(name, args)
 
 
@@ -251,6 +257,8 @@ class Session:
     # -- escopos ------------------------------------------------------------------
     def close_scope(self, scope) -> None:
         """Undoes what the program/do-file left behind: temporaries and preserve."""
+        if scope.caller_version is not None:
+            self.version = scope.caller_version
         ds = self.data
         if scope.tempvars:
             gone = [n for n in scope.tempvars if ds.has(n)]

@@ -12,7 +12,7 @@ from ..core.errors import (BreakLoop, ContinueLoop, ExitRequest, StataError,
 from ..core.dataset import check_name
 from ..core.formats import is_format, parse_format
 from ..lang.lexer import split_commands
-from ..lang.syntax import match_options
+from ..lang.syntax import find_top, match_options
 from ..lang.words import split_words
 from .registry import command
 from ._util import shown_path
@@ -64,7 +64,7 @@ def _run_file(s: "Session", args: str, *, echo: bool, new_scope: bool) -> None:
             frame["0"] = rest
         s.macros.push_frame(frame)
         from ..lang.programs import Scope
-        scope = Scope("do", str(path))
+        scope = Scope("do", str(path), caller_version=s.version)
         s.scopes.append(scope)
     if not echo:
         out.quiet_depth += 1
@@ -117,6 +117,19 @@ def cmd_run(s: "Session", args: str) -> None:
 
 @command("include")
 def cmd_include(s: "Session", args: str) -> None:
+    from ..lang.adopath import find_file
+    comma = find_top(args, ",")
+    if comma >= 0:
+        opts = match_options(args[comma + 1:], {"adopath": 3})
+        args = args[:comma].strip()
+        if "adopath" in opts:
+            name, _ = _split_path(args)
+            if not Path(name).suffix:
+                name += ".do"
+            hits = find_file(s, name)
+            if not hits:
+                raise StataError(601, f"file {name} not found")
+            args = f'"{hits[0]}"'
     _run_file(s, args, echo=True, new_scope=False)
 
 

@@ -117,8 +117,11 @@ def cmd_ivregress(s: "Session", args: str) -> None:
         if smp.vce == "cluster":
             uniq = np.unique(smp.cluster)
             n_clust = len(uniq)
+            if small and n_clust < 2:
+                # VERIFY (compat 2021): the small-sample correction is undefined.
+                raise StataError(504, "estimates repost: matrix has missing values")
             meat = sum(np.outer(sc[smp.cluster == u].sum(0), sc[smp.cluster == u].sum(0)) for u in uniq)
-            q = n_clust / (n_clust - 1) * ((N - 1) / (N - k) if small else 1)
+            q = n_clust / (n_clust - 1) * (N - 1) / (N - k) if small else 1.0
         else:
             meat = sc.T @ sc
             q = N / (N - k) if small else 1.0
@@ -141,7 +144,7 @@ def cmd_ivregress(s: "Session", args: str) -> None:
     semap = {nm: float(np.sqrt(max(V[i, i], 0))) for i, nm in enumerate(names)}
     rows = rows_from_columns(Xn + ex_cols, bmap, semap, ds, constant=True)
     stat = "t" if small else "z"
-    df_r = N - k if small else None
+    df_r = (n_clust - 1 if n_clust is not None else N - k) if small else None
     est = Estimates("ivregress", smp.depname, names, b, V, N, stat, df_r)
     est.rows = rows
     est.cols = Xn + ex_cols
@@ -169,7 +172,8 @@ def cmd_ivregress(s: "Session", args: str) -> None:
     # weight matrices follow the HAC case, VERIFY)
     scalars = [("J", ginfo["J"]) if gmm else ("kappa", kappa), ("rss", rss), ("N", float(N)),
                ("df_m", float(len(slopes)))]
-    scalars += [("df_r", float(N - k))] if small else []
+    if df_r is not None:
+        scalars.append(("df_r", float(df_r)))
     scalars += [("rmse", rmse), ("mss", tss - rss), ("r2", r2), ("r2_a", r2_a)]
     scalars += [("F", W / len(slopes))] if small else [("chi2", W)]
     if n_clust is not None:

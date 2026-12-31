@@ -49,6 +49,7 @@ class Scope:
     kind: str                            # program | do
     name: str = ""
     program: Program | None = None
+    caller_version: float | None = None
     pending: dict = field(default_factory=dict)      # return/sreturn not yet published
     tempvars: list[str] = field(default_factory=list)
     tempnames: list[str] = field(default_factory=list)
@@ -103,7 +104,7 @@ def call_program(s: "Session", prog: Program, args: str) -> None:
     if len(s.scopes) > 60:
         raise StataError(1000, "system limit exceeded: nested program calls")   # VERIFY
     s.macros.push_frame(frame)
-    scope = Scope("program", prog.name, prog)
+    scope = Scope("program", prog.name, prog, caller_version=s.version)
     s.scopes.append(scope)
     index = None
     counter = getattr(s, "_temp_counter", 0)

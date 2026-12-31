@@ -1,0 +1,107 @@
+---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+      name:  <unnamed>
+       log:  stata/2021_svy_iv.log
+  log type:  text
+ opened on:  31 Dec 2026, 09:15:06
+
+. * Survey rank checks and clustered 2SLS. All data generated here.
+. version 14
+
+. clear all
+
+. set obs 240
+number of observations (_N) was 0, now 240
+
+. gen int id = ceil(_n/8)
+
+. gen int t = mod(_n-1,8)+1
+
+. gen double z = mod(11*id + 17*t + id*t,31)/10
+
+. gen double w = 1 + mod(_n,5)
+
+. gen double x = z + mod(7*id + t*t,17)/10
+
+. gen double y = 2 + 1.4*x - 0.4*w + 0.2*id + 0.6*t + mod(13*id + 19*t + 3*id*t,37)/10
+
+. gen int k = mod(2*id+t,5) + floor(x)
+
+. gen byte d = mod(7*id+3*t+2*id*t,17) < (4 + 1.5*x)
+
+.
+. quietly ivregress 2sls y w (x = z), vce(cluster id)
+
+. display %14.10f _b[x] " " %14.10f _se[x]
+  1.3902899768   0.1132258745
+
+. quietly ivregress 2sls y w (x = z), vce(cluster id) small
+
+. display %14.10f _se[x] " " e(df_r)
+  0.1156463924 29
+
+. gen byte one = 1
+
+. capture ivregress 2sls y w (x = z), vce(cluster one) small
+
+. display _rc
+504
+
+.
+. quietly svyset id [pw=w]
+
+. quietly replace x = . if mod(_n,13)==0
+
+. quietly svy: regress y x
+
+. display e(N) " " %14.10f _b[x] " " %14.10f _se[x]
+222   1.5222917504   0.1356094635
+
+. quietly svy: logit d x
+
+. display %10.6f _b[x] " " %10.6f _se[x]
+  0.197366   0.153332
+
+. quietly svy: probit d x
+
+. display %10.6f _b[x] " " %10.6f _se[x]
+  0.122899   0.095265
+
+. quietly svy: cloglog d x
+
+. display %10.6f _b[x] " " %10.6f _se[x]
+  0.151280   0.115777
+
+. quietly svy: poisson k x
+
+. display %10.6f _b[x] " " %10.6f _se[x]
+  0.310795   0.038893
+
+.
+. quietly replace x = .a if id==4
+
+. quietly svy: regress y x
+
+. display e(N) " " e(N_psu) " " e(df_r) " " %10.6f _se[x]
+215 29 28   0.138308
+
+. gen byte domain = id <= 20
+
+. quietly replace x = . if !domain
+
+. quietly svy, subpop(domain): regress y x
+
+. display e(N) " " e(N_sub) " " e(N_psu) " " %10.6f _se[x]
+221 141 29   0.183794
+
+. quietly svy, subpop(domain): regress y x if id != 30
+
+. display e(N) " " e(N_sub) " " e(N_psu) " " %10.6f _se[x]
+213 141 28   0.183911
+
+.
+end of do-file
+      name:  <unnamed>
+       log:  stata/2021_svy_iv.log
+  log type:  text
+ closed on:  31 Dec 2026, 09:15:07
+---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------

@@ -4,6 +4,7 @@
     i.g          indicators of the levels of g (base: the smallest level)
     ib3.g        base 3;  ib(first|last|freq).g;  ibn.g no base;  ib(#2).g
     i(1 3).g     only these levels;  i(1/4).g  range
+    2.g          one selected level; 2b.g marks the base, 2bn.g overrides it
     c.x          continuous (needed inside interactions)
     a#b          interaction;  a##b  full factorial (a b a#b)
     i.(a b)      the operator applies to each variable in the group
@@ -171,6 +172,14 @@ def _component_alts(ds: "Dataset", text: str, in_interaction: bool,
     ts_alts: list[list] = [[]]
     rest = text
     while True:
+        level = re.match(r"^(\d+)(bn|b)?\.", rest, re.I)
+        if level:
+            factor = True
+            levels = [int(level[1])]
+            if level[2]:
+                base = "n" if level[2].lower() == "bn" else level[1]
+            rest = rest[level.end():]
+            continue
         m = re.match(r"^([A-Za-z][A-Za-z0-9]*(?:\([^)]*\))?(?:[A-Za-z0-9]+(?:\([^)]*\))?)?)\.", rest)
         if not m:
             break
@@ -227,15 +236,21 @@ def _component_alts(ds: "Dataset", text: str, in_interaction: bool,
 def expand_fv(ds: "Dataset", text: str, abbrev: bool = True) -> list[Term]:
     """Varlist with fv/ts -> terms, in the order they appear."""
     terms: list[Term] = []
-    seen: set = set()
+    seen: dict[tuple, Term] = {}
 
     def add(t: Term) -> None:
         # c.x#i.g is g#c.x: the factors come first (compat 2015)
         t.comps.sort(key=lambda c: not c.factor)
         k = t.key()
         if k not in seen:
-            seen.add(k)
+            seen[k] = t
             terms.append(t)
+        elif len(t.comps) == 1 and t.comps[0].levels is not None:
+            # Combine separately written levels before choosing the base.
+            old, new = seen[k].comps[0], t.comps[0]
+            old.levels = sorted(set(old.levels or []).union(new.levels))
+            if new.base:
+                old.base = new.base
 
     for tok in _split_tokens(text):
         full = "##" in re.sub(r"\([^)]*\)", "", tok)
@@ -347,9 +362,7 @@ def _levels(ds: "Dataset", c: Component, x: np.ndarray) -> tuple[list[float], fl
         raise StataError(452, f"{c.var}:  factor variables may not contain negative values")
     if np.any(vals != np.trunc(vals)):
         raise StataError(452, f"{c.var}:  factor variables may not contain noninteger values")
-    levels = sorted(set(vals.tolist()))
-    if c.levels is not None:
-        levels = [lv for lv in levels if lv in set(c.levels)]
+    levels = sorted(set(c.levels if c.levels is not None else vals.tolist()))
     if not levels:
         return [], None
     b = c.base
@@ -357,7 +370,9 @@ def _levels(ds: "Dataset", c: Component, x: np.ndarray) -> tuple[list[float], fl
         # the base that fvset base stored with the variable (char _fv_base)
         b = {"none": "n", "frequent": "freq", "default": ""}.get(
             ds.chars.get(c.var, {}).get("_fv_base", ""), ds.chars.get(c.var, {}).get("_fv_base", ""))
-    if b == "n":
+    # VERIFY (compat 2022): a single requested indicator is estimated unless
+    # a base was set explicitly, unlike i.g with one observed level.
+    if b == "n" or (not b and c.levels is not None and len(levels) == 1):
         return levels, None
     if b == "" or b == "first":
         base = levels[0]
