@@ -1,0 +1,96 @@
+---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+      name:  <unnamed>
+       log:  stata/2023_ado_results.log
+  log type:  text
+ opened on:  31 Dec 2026, 10:44:48
+
+. * VERIFY: caller locals, pending results, immediate s() and quoted equation stripes.
+. clear all
+
+. display d(31 Dec 2026) == td(31dec2026)
+1
+
+. program nested, sclass
+  1.     sreturn local nested "second"
+  2.     c_local caller "yes"
+  3. end
+
+. program outer, sclass
+  1.     sreturn local outer "first"
+  2.     nested
+  3.     display "`caller' `s(outer)' `s(nested)'"
+  4. end
+
+. outer
+yes first second
+
+. program pending, rclass
+  1.     tokenize x y
+  2.     return local args "`*'"
+  3.     display "`return(args)'"
+  4. end
+
+. pending
+x y
+
+. local later "\`word'"
+
+. local word done
+
+. display "`later'"
+done
+
+. matrix b = (1,0)
+
+. matrix colnames b = x z
+
+. matrix V = diag((4,0))
+
+. matrix colnames V = x z
+
+. matrix rownames V = x z
+
+. _ms_findomitted b V
+
+. local names: colnames b
+
+. local eq: coleq b, q
+
+. display `"`names' `eq'"'
+x o.z "_" "_"
+
+. display rowsof("b") + diag0cnt(V)
+2
+
+. program fitted, eclass
+  1.     ereturn post b V, depname(y) obs(20)
+  2.     ereturn scalar df_r = 12
+  3.     ereturn local cmd "fitted"
+  4. end
+
+. fitted
+
+. confirm matrix e(b)
+
+. confirm scalar e(N)
+
+. display _b[x] " " _se[x] " " e(N)
+1 2 20
+
+. display ustrregexm("abc","^*abc") " " ustrregexm("abc","(")
+1 -1
+
+. program inspect
+  1.     version 11
+  2.     display _caller() " " c(version)
+  3. end
+
+. version 14: inspect
+
+.
+end of do-file
+      name:  <unnamed>
+       log:  stata/2023_ado_results.log
+  log type:  text
+ closed on:  31 Dec 2026, 10:44:48
+---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
