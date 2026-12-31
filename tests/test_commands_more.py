@@ -481,3 +481,20 @@ def test_forecast(run):
     out = run("capture noisily forecast describe\ndisplay _rc").splitlines()
     assert out[-3:-1] == ["forecast problem not found", "    Before you can issue forecast describe "
                           "you must begin the forecast problem by issuing forecast create."]
+
+
+def test_selected_factor_levels_honor_fvset(run):
+    run("""set obs 30
+gen g = mod(_n,3)+1
+gen x = mod(_n,5)
+gen y = x*3 + g*2 + mod(_n,7)
+quietly regress y x 2.g""")
+    assert run.rc == 0 and abs(run.eval("_b[2.g]") + .45) < 1e-10
+    run("quietly regress y x 1.g 2.g")
+    assert run.rc == 0 and run.eval("_b[1.g]") == 0
+    assert abs(run.eval("_b[2.g]") + .45) < 1e-10
+    run("fvset base 2 g\nquietly regress y x 2.g")
+    assert run.rc == 0 and run.eval("_b[2.g]") == 0
+    assert run.eval("e(df_m)") == 1
+    run("quietly regress y x 2bn.g")
+    assert run.rc == 0 and abs(run.eval("_b[2.g]") + .45) < 1e-10
