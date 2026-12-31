@@ -16,7 +16,7 @@ import numpy as np
 from ..core.dataset import Variable, check_name
 from ..core.errors import StataError
 from .libbase import lib
-from .values import MV, MataError, SYS, empty, real, string
+from .values import MV, MataError, SYS, conformability, empty, real, string
 
 
 def _ds(eng):
@@ -100,6 +100,17 @@ def _st_varindex(eng, v, r):
     return real(np.array(out).reshape(1, -1))
 
 
+@lib("st_tsrevar", 1)
+def _st_tsrevar(eng, v, r):
+    from ..commands.varlistcmds import cmd_tsrevar
+    saved = eng.s.r
+    try:
+        cmd_tsrevar(eng.s, " ".join(v[0].a.ravel()))
+        return _st_varindex(eng, [string(eng.s.r["varlist"])], r)
+    finally:
+        eng.s.r = saved
+
+
 @lib("st_varname", 1)
 def _st_varname(eng, v, r):
     ds = _ds(eng)
@@ -149,6 +160,25 @@ def _view(eng, v, r, strings: bool) -> None:
     val.view = (_var_names(eng, v[2]), rows)
     if r[0] is not None:
         r[0].set(val)
+
+
+@lib("st_subview", 4, outs=(0,))
+def _st_subview(eng, v, r):
+    def indices(a, n):
+        if a.is_scalar and a.real_scalar() == SYS:
+            return np.arange(n)
+        if a.t != "real" or np.any((a.a < 1) | (a.a > n)):
+            raise MataError(3301, "subscript invalid")
+        return a.a.ravel().astype(int) - 1
+
+    base = v[1]
+    rows, cols = indices(v[2], base.rows), indices(v[3], base.cols)
+    result = MV(base.a[np.ix_(rows, cols)], base.t)
+    if base.view is not None:
+        names, obs = base.view
+        result.view = ([names[i] for i in cols], obs[rows])
+    if r[0] is not None:
+        r[0].set(result)
 
 
 @lib("st_view", 3, 4, outs=(0,))
@@ -272,6 +302,11 @@ def _st_keepvar(eng, v, r):
 _RESULT = re.compile(r"^([res])\((\w+)\)$")
 
 
+@lib("st_macroexpand", 1)
+def _st_macroexpand(eng, v, r):
+    return string(eng.s.expand(v[0].str_scalar()))
+
+
 @lib("st_local", 1, 2)
 def _st_local(eng, v, r):
     name = v[0].str_scalar()
@@ -309,6 +344,9 @@ def _st_numscalar(eng, v, r):
         if isinstance(val, (int, float)):
             return real(float(val))
         return empty("real", 0, 0)
+    if v[1].a.shape == (0, 0):
+        store.pop(key, None)
+        return None
     store[key] = v[1].real_scalar()
     return None
 
@@ -363,16 +401,20 @@ def _stripe(eng, v, which: str):
         out = np.empty((len(names), 2), dtype=object)
         for k, nm in enumerate(names):
             eq, _, base = nm.rpartition(":")
-            out[k, 0], out[k, 1] = eq, base
+            stripe = (mat.roweq if which == "row" else mat.coleq)[k]
+            out[k, 0], out[k, 1] = eq or ("" if stripe == "_" else stripe), base
         return MV(out, "string")
     S = v[1]
     if S.t != "string" or S.cols != 2:
         raise MataError(3200, "conformability error")
-    new = [(f"{a}:{b}" if a else str(b)) for a, b in S.a.tolist()]
+    if S.rows != len(names):
+        raise conformability()
+    eqs = [a or "_" for a in S.a[:, 0]]
+    new = list(S.a[:, 1])
     if which == "row":
-        mat.rownames = new
+        mat.rownames, mat.roweq = new, eqs
     else:
-        mat.colnames = new
+        mat.colnames, mat.coleq = new, eqs
     return None
 
 
@@ -384,6 +426,11 @@ def _st_rowstripe(eng, v, r):
 @lib("st_matrixcolstripe", 1, 2)
 def _st_colstripe(eng, v, r):
     return _stripe(eng, v, "col")
+
+
+@lib("st_sclear", 0)
+def _st_sclear(eng, v, r):
+    eng.s.sret = {}
 
 
 @lib("st_rclear", 0)

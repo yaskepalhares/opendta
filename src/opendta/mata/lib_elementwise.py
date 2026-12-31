@@ -36,6 +36,11 @@ def _elementwise(fname: str):
     def fn(eng, vals, refs):
         arrays, shape = _broadcast(vals)
         if not np.prod(shape):
+            if fname in {"plural", "substr", "strupper", "strlower", "strproper", "strtrim", "strltrim",
+                         "strrtrim", "stritrim", "subinstr", "subinword", "strreverse", "abbrev",
+                         "regexr", "regexs", "ustrregexrf", "ustrregexra", "ustrregexs", "ustrupper",
+                         "ustrlower", "ustrtitle"}:
+                return MV(np.empty(shape, dtype=object), "string")
             return MV(np.zeros(shape), "real")
         flat = [a.ravel() for a in arrays]
         if fast is not None and all(v.t == "real" for v in vals):
@@ -58,13 +63,33 @@ for _name in ["abs", "sqrt", "exp", "ln", "log", "log10", "sin", "cos", "tan", "
               "lnfactorial", "lngamma", "digamma", "normal", "normalden", "invnormal", "lnnormal",
               "chi2", "chi2tail", "invchi2", "invchi2tail", "t", "ttail", "invt", "invttail", "F",
               "Ftail", "invF", "invFtail", "binomial", "binomialtail", "poisson", "poissontail",
-              "ibeta", "betaden", "gammap", "logit", "invlogit", "strlen", "ustrlen", "substr",
+              "ibeta", "betaden", "gammap", "logit", "invlogit", "plural", "strlen", "ustrlen", "substr",
               "strupper", "strlower", "strproper", "strtrim", "strltrim", "strrtrim", "stritrim",
-              "strpos", "subinstr", "subinword", "strreverse", "abbrev", "regexm", "regexr",
-              "regexs", "strmatch", "ustrupper", "ustrlower", "ustrtitle", "date", "mdy", "year",
+              "strpos", "subinword", "strreverse", "abbrev", "regexm", "regexr",
+              "regexs", "ustrregexm", "ustrregexs", "ustrregexrf", "ustrregexra", "strmatch", "ustrupper", "ustrlower", "ustrtitle", "date", "mdy", "year",
               "month", "day", "dow", "doy", "quarter"]:
     _nargs = F.FUNCTIONS[_name][1:]
     lib(_name, _nargs[0], _nargs[1])(_elementwise(_name))
+
+
+@lib("_edittozerotol", 2, outs=(0,))
+def _edittozerotol_inplace(eng, v, r):
+    value = _edittozerotol(eng, v, r)
+    if r[0] is not None:
+        r[0].set(value)
+
+
+@lib("edittozerotol", 2)
+def _edittozerotol(eng, v, r):
+    a = real_arg(v[0])
+    return real(np.where(np.abs(a) <= v[1].real_scalar(), 0.0, a))
+
+
+@lib("subinstr", 3, 4)
+def _subinstr(eng, vals, refs):
+    if len(vals) == 3:
+        vals = [*vals, real(SYS)]
+    return _elementwise("subinstr")(eng, vals, refs)
 
 
 @lib("factorial", 1)

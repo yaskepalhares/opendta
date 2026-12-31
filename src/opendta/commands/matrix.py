@@ -100,15 +100,15 @@ def get_matrix(s: "Session", name: str) -> Matrix:
     return mat
 
 
-def matrix_names(s: "Session", name: str, which: str) -> str:
+def matrix_names(s: "Session", name: str, which: str, *, quoted: bool = False) -> str:
     mat = get_matrix(s, name)
     row = which.startswith("row")
     names, eqs = (mat.rownames, mat.roweq) if row else (mat.colnames, mat.coleq)
     if which.endswith("eq"):
-        return " ".join(eqs)
-    if which.endswith("fullnames") and _has_eqs(eqs):
-        return " ".join(f"{q}:{n}" for q, n in zip(eqs, names))
-    return " ".join(names)
+        names = eqs
+    elif which.endswith("fullnames") and _has_eqs(eqs):
+        names = [f"{q}:{n}" for q, n in zip(eqs, names)]
+    return " ".join(f'"{name}"' if quoted else name for name in names)
 
 
 def _has_eqs(eqs: list[str]) -> bool:
@@ -227,7 +227,8 @@ class _Parser:
         while True:
             if self.is_op("'"):
                 self.take()
-                m = Matrix(m.data.T.copy(), list(m.colnames), list(m.rownames))
+                m = Matrix(m.data.T.copy(), list(m.colnames), list(m.rownames),
+                           list(m.coleq), list(m.roweq))
             elif self.is_op("["):
                 m = self.submatrix(m)
             else:
@@ -280,7 +281,7 @@ class _Parser:
         names = [n for r in rows for n in r.rownames]
         return Matrix(np.vstack([r.data for r in rows]),
                       names if len(set(names)) == len(names) and not _default(names, "r") else [],
-                      rows[0].colnames)
+                      rows[0].colnames, [q for row in rows for q in row.roweq], rows[0].coleq)
 
     def row(self) -> Matrix:
         parts = [self.expr()]
@@ -295,7 +296,8 @@ class _Parser:
             raise StataError(503, "conformability error")
         names = [n for p in parts for n in p.colnames]
         return Matrix(np.hstack([p.data for p in parts]), parts[0].rownames,
-                      names if len(set(names)) == len(names) and not _default(names, "c") else [])
+                      names if len(set(names)) == len(names) and not _default(names, "c") else [],
+                      parts[0].roweq, [q for part in parts for q in part.coleq])
 
     def function(self) -> Matrix:
         name = self.take()[1]
@@ -346,7 +348,8 @@ class _Parser:
         ri = _index_range(self.s, parts[0], m.rownames)
         ci = _index_range(self.s, parts[1], m.colnames)
         return Matrix(m.data[np.ix_(ri, ci)], [m.rownames[i] for i in ri],
-                      [m.colnames[j] for j in ci])
+                      [m.colnames[j] for j in ci],
+                      [m.roweq[i] for i in ri], [m.coleq[j] for j in ci])
 
 
 def _default(names: list[str], prefix: str) -> bool:
@@ -509,15 +512,17 @@ def evaluate_matrix(s: "Session", text: str) -> Matrix:
 # scalar functions of matrices (used by the expression evaluator)
 # ---------------------------------------------------------------------------
 
-MATRIX_SCALAR_FUNCS = {"rowsof", "colsof", "el", "trace", "det", "issymmetric", "rownumb",
+MATRIX_SCALAR_FUNCS = {"rowsof", "colsof", "diag0cnt", "el", "trace", "det", "issymmetric", "rownumb",
                        "colnumb", "matmissing", "mreldif"}
 
 
 def matrix_scalar(s: "Session", name: str, args: list, eval_arg) -> float:
     """args: expression nodes; the 1st (and the 2nd in mreldif) is a matrix name."""
-    from ..lang.expr import Name, Call
+    from ..lang.expr import Name, Call, Str
 
     def mat(node) -> Matrix:
+        if isinstance(node, Str):
+            return get_matrix(s, node.value)
         if isinstance(node, Name):
             return get_matrix(s, node.name)
         if isinstance(node, Call) and node.name in ("r", "e"):
@@ -525,6 +530,8 @@ def matrix_scalar(s: "Session", name: str, args: list, eval_arg) -> float:
         raise StataError(198, "invalid syntax")
 
     a = mat(args[0])
+    if name == "diag0cnt":
+        return float(np.count_nonzero(a.data.diagonal() == 0))
     if name == "rowsof":
         return float(a.rows)
     if name == "colsof":
@@ -677,8 +684,11 @@ def _names_cmd(s: "Session", which: str, text: str) -> None:
     if not m:
         raise StataError(198, "invalid syntax")
     mat = get_matrix(s, m.group(1))
-    names = m.group(2).split()
+    from ..lang.words import split_words
+    names = split_words(m.group(2))
     n = mat.rows if which.startswith("row") else mat.cols
+    if which in ("roweq", "coleq") and len(names) == 1:
+        names *= n
     if len(names) != n:
         raise StataError(503, "conformability error")
     if which == "roweq":
@@ -762,10 +772,46 @@ def cmd_matrix(s: "Session", args: str) -> None:
 # return/ereturn matrix
 # ---------------------------------------------------------------------------
 
+@command("_ms_findomitted")
+def cmd_ms_findomitted(s: "Session", args: str) -> None:
+    if len(args.split()) != 2:
+        raise StataError(198, "invalid syntax")
+    b, cov = [get_matrix(s, name) for name in args.split()]
+    if b.rows != 1 or (b.cols, b.cols) != cov.data.shape:
+        raise StataError(503, "conformability error")
+    if b.colnames != cov.colnames or b.colnames != cov.rownames:
+        raise StataError(507, "name conflict")
+    for j, name in enumerate(b.colnames):
+        if b.data[0, j] == 0 and cov.data[j, j] == 0 and "." not in name:
+            b.colnames[j] = cov.rownames[j] = cov.colnames[j] = "o." + name
+
+
+@command("mat_capp")
+def cmd_mat_capp(s: "Session", args: str) -> None:
+    head, _, opts = args.partition(",")
+    match = re.fullmatch(r"\s*(\w+)\s*:\s*(\S+)\s+(\S+)\s*", head)
+    if not match:
+        raise StataError(198, "invalid syntax")
+    a, b = (get_matrix(s, name) for name in match.groups()[1:])
+    miss = re.search(r"miss(?:ing)?\((\.[a-z]?)\)", opts)
+    fill = M.missing_code(miss[1]) if miss else M.SYSMISS
+    keys = [list(zip(m.roweq, m.rownames)) for m in (a, b)]
+    rows = list(dict.fromkeys(keys[0] + keys[1]))
+    if "cons" in opts.split():
+        rows.sort(key=lambda pair: pair[1] == "_cons")
+    positions = {pair: i for i, pair in enumerate(rows)}
+    data = np.full((len(rows), a.cols + b.cols), fill)
+    data[[positions[pair] for pair in keys[0]], :a.cols] = a.data
+    data[[positions[pair] for pair in keys[1]], a.cols:] = b.data
+    eq, names = zip(*rows)
+    _store(s)[match[1]] = Matrix(data, list(names), a.colnames + b.colnames,
+                                  list(eq), a.coleq + b.coleq)
+
+
 def take_matrix(s: "Session", text: str) -> tuple[str, Matrix]:
     """return matrix name = matrix [, copy]: the matrix leaves s.matrices."""
     head, comma, opts = text.partition(",")
-    m = re.match(r"\s*([A-Za-z_]\w*)\s*=\s*(\S+)\s*$", head)
+    m = re.match(r"\s*([A-Za-z_]\w*)(?:\s*=\s*|\s+)(\S+)\s*$", head)
     if not m:
         raise StataError(198, "invalid syntax")
     copy = comma and "copy" in opts
@@ -773,6 +819,11 @@ def take_matrix(s: "Session", text: str) -> tuple[str, Matrix]:
     if not copy and m.group(2) in _store(s):
         del _store(s)[m.group(2)]
     return m.group(1), (mat.copy() if copy else mat)
+
+
+@command("_coef_table")
+def cmd_coef_table(s: "Session", args: str) -> None:
+    ereturn_matrix(s, "display", args)
 
 
 def ereturn_matrix(s: "Session", sub: str, rest: str) -> None:
@@ -793,11 +844,30 @@ def ereturn_matrix(s: "Session", sub: str, rest: str) -> None:
             V = get_matrix(s, names[1])
             s.e["V"] = V.copy()
             _store(s).pop(names[1], None)
-        for m in re.finditer(r"(depname|obs|dof)\(([^)]*)\)", opts if comma else ""):
+        for m in re.finditer(r"(depname|dep|obs|dof|esample)\(([^)]*)\)", opts if comma else ""):
             key, val = m.group(1), m.group(2).strip()
-            if key == "depname":
+            if key == "esample":
+                s.data.esample = s.data.get(val).data != 0
+            elif key in ("dep", "depname"):
                 s.e["depvar"] = val
             else:
                 s.e["N" if key == "obs" else "df_r"] = float(s.eval(val))
+        from ..estimation.results import CoefRow, Estimates
+        s._estimates = None
+        b, cov = s.e.get("b"), s.e.get("V")
+        if b is not None and cov is not None:
+            if b.rows != 1 or cov.rows != cov.cols or cov.cols != b.cols:
+                raise StataError(503, "conformability error")
+            df = s.e.get("df_r")
+            rows = [CoefRow("coef", name, val, np.sqrt(max(0.0, var)), name=name)
+                    for name, val, var in zip(b.colnames, b.data[0], cov.data.diagonal())]
+            s._estimates = Estimates(s.e.get("cmd", ""), s.e.get("depvar", ""), list(b.colnames),
+                                     b.data[0], cov.data, int(s.e.get("N", 0)),
+                                     "t" if df else "z", df, rows, b.coleq)
+            s._estimates.posted = True
         return
-    raise StataError(198, "ereturn display arrives with the estimation commands (phase 5)")
+    from ..estimation.results import coef_table, current
+    est = current(s)
+    level = re.search(r"level\(([^)]*)\)", rest)
+    coef_table(s, s.e.get("depvar", ""), est.rows, stat=est.stat, df=est.df_r,
+               level=float(level[1]) if level else 95, vcetype=s.e.get("vcetype", ""))

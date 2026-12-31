@@ -52,6 +52,11 @@ def cmd_local(s: "Session", args: str) -> None:
     _assign(s, args, s.macros.set_local)
 
 
+@command("c_local")
+def cmd_c_local(s: "Session", args: str) -> None:
+    _assign(s, args, s.macros.set_caller_local)
+
+
 @command("global", "gl")
 def cmd_global(s: "Session", args: str) -> None:
     _assign(s, args, s.macros.set_global)
@@ -100,6 +105,10 @@ def cmd_macro(s: "Session", args: str) -> None:
 
 def extended_function(s: "Session", text: str) -> str:
     t = text.strip()
+    if t == "word count":
+        return "0"
+    if re.fullmatch(r"word\s+\S+\s+of", t):
+        return ""
 
     m = re.match(r"^word\s+count\s+(.*)$", t, re.S)
     if m:
@@ -221,14 +230,14 @@ def _data_function(s: "Session", t: str) -> str | None:
         if m.group(1) == "copy":
             return text
         return str(len(text.encode("utf-8")) if m.group(1) in ("strlen", "length") else len(text))
-    m = re.fullmatch(r'subinstr\s+(local|global)\s+(\S+)\s+("[^"]*"|`"[^`]*"\'|\S+)\s+'
+    m = re.fullmatch(r'subinstr\s+(loc(?:al)?|global)\s+(\S+)\s+("[^"]*"|`"[^`]*"\'|\S+)\s+'
                      r'("[^"]*"|`"[^`]*"\'|\S+)(\s*,.*)?', t, re.S)
     if m:
-        store = s.macros.get_local if m.group(1) == "local" else s.macros.get_global
+        store = s.macros.get_local if m.group(1) != "global" else s.macros.get_global
         text = store(m.group(2))
         old, new = strip_outer_quotes(m.group(3)), strip_outer_quotes(m.group(4))
         opts = m.group(5) or ""
-        count_m = re.search(r"count\((local|global)\s+(\w+)\)", opts)
+        count_m = re.search(r"count\((loc(?:al)?|global)\s+(\w+)\)", opts)
         all_ = re.search(r"\ball\b", opts) is not None
         word = re.search(r"\bword\b", opts) is not None
         if word:
@@ -240,7 +249,7 @@ def _data_function(s: "Session", t: str) -> str | None:
             n = text.count(old) if all_ else min(1, text.count(old))
             result = text.replace(old, new) if all_ else text.replace(old, new, 1)
         if count_m:
-            setter = s.macros.set_local if count_m.group(1) == "local" else s.macros.set_global
+            setter = s.macros.set_local if count_m.group(1) != "global" else s.macros.set_global
             setter(count_m.group(2), str(n))
         return result
     m = re.fullmatch(r"([rse])\((scalars|macros|matrices|functions)\)", t)
@@ -256,10 +265,10 @@ def _data_function(s: "Session", t: str) -> str | None:
         else:
             names = []
         return " ".join(sorted(names, reverse=False))
-    m = re.fullmatch(r"(rownames|colnames|rowfullnames|colfullnames|roweq|coleq)\s+(\S+)", t)
+    m = re.fullmatch(r"(rownames|colnames|rowfullnames|colfullnames|roweq|coleq)\s+([^,\s]+)(?:,\s*q(?:uoted)?)?", t)
     if m:
         from .matrix import matrix_names
-        return matrix_names(s, m.group(2), m.group(1))
+        return matrix_names(s, m.group(2), m.group(1), quoted="," in t)
     m = re.fullmatch(r"(rowsof|colsof)\s+(\S+)", t)
     if m:
         from .matrix import get_matrix
@@ -323,6 +332,8 @@ def _list_function(s: "Session", spec: str) -> str:
     if not words:
         raise StataError(198, "invalid syntax")
     op = words[0]
+    if op == "retok":
+        op = "retokenize"
     if op in ("uniq", "dups", "sort", "clean", "retokenize", "sizeof"):
         items = split_words(get(words[1]), keep_quotes=True)
         if op == "uniq":
@@ -340,7 +351,10 @@ def _list_function(s: "Session", spec: str) -> str:
             return " ".join(dups)
         if op == "sort":
             return " ".join(sorted(items))
-        if op in ("clean", "retokenize"):
+        if op == "clean":
+            return " ".join(word if " " in strip_outer_quotes(word) else strip_outer_quotes(word)
+                            for word in items)
+        if op == "retokenize":
             return " ".join(items)
         return str(len(items))
     if op == "posof":

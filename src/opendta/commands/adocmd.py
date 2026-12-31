@@ -106,7 +106,7 @@ def cmd_findfile(s: "Session", args: str) -> None:
     o = match_options(opts, {"path": 4, "nodescend": 6, "all": 3}) if comma else {}
     path = None
     if o.get("path"):
-        path = [p.strip() for p in strip_outer_quotes(str(o["path"])).split(";") if p.strip()]
+        path = [p.strip() for p in strip_outer_quotes(str(o["path"])).split(";") if p.strip()] or None
     hits = find_file(s, fname, all_=bool(o.get("all")), path=path, descend=not o.get("nodescend"))
     if not hits:
         raise StataError(601, f"file \"{fname}\" not found")

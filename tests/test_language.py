@@ -133,3 +133,18 @@ def test_confirm_other_forms(run):
                      ("existence a", 0), ("existence", 6), ("format %9.2f", 0), ("format 9.2f", 7),
                      ("string format %9s", 0), ("string format %9.2f", 7), ("nonsense x", 198)):
         assert run(f"capture confirm {form}\ndi _rc") == f"{rc}\n", form
+
+
+def test_scalar_expression_ignores_variables(run):
+    run("""set obs 3
+gen x = _n
+mata: st_numscalar("x", 42)
+gen y = scalar(x+1) + x""")
+    assert run.rc == 0
+    assert run.eval("scalar(x)") == 42
+    assert run.eval("x") == 1 and run.eval("y[3]") == 46
+    run("display scalar(y)")
+    assert run.rc == 111
+    run("display scalar()")
+    assert run.rc == 198
+    assert run.eval("scalar(_pi)") == run.eval("_pi")

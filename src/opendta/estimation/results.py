@@ -126,6 +126,13 @@ def current(s: "Session") -> Estimates:
     est = getattr(s, "_estimates", None)
     if est is None or ("b" not in s.e and not getattr(est, "no_b", False)):
         raise StataError(301, "last estimates not found")
+    # eclass programs may set df_r, N and cmd after ereturn post.
+    if getattr(est, "posted", False):
+        est.cmd = s.e.get("cmd", "")
+        est.depvar = s.e.get("depvar", "")
+        est.N = int(s.e.get("N", 0))
+        est.df_r = s.e.get("df_r")
+        est.stat = "t" if est.df_r else "z"
     return est
 
 

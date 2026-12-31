@@ -73,7 +73,7 @@ def cmd_display(s: "Session", args: str) -> None:
             style = _STYLES[m.group(1)]
             i += m.end()
             continue
-        m = re.match(r"in\s+smcl\b", rest)
+        m = re.match(r"in\s+(?:smcl|ye(?:llow)?|gr(?:een)?|red|bl(?:ue)?|wh(?:ite)?)\b", rest)
         if m:
             i += m.end()
             continue

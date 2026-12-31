@@ -46,6 +46,9 @@ class MacroStore:
 
     # -- acesso ---------------------------------------------------------------
     def get_local(self, name: str) -> str:
+        if name == "*":
+            return " ".join(self.locals[k] for k in sorted(
+                (k for k in self.locals if k.isdigit() and k != "0"), key=int))
         return self.locals.get(name, "")
 
     def set_local(self, name: str, value: str) -> None:
@@ -53,6 +56,15 @@ class MacroStore:
             self.locals.pop(name, None)
         else:
             self.locals[name] = value
+
+    def set_caller_local(self, name: str, value: str) -> None:
+        if self.depth < 2:
+            raise StataError(198, "invalid syntax")
+        caller = self._frames[-2]
+        if value:
+            caller[name] = value
+        else:
+            caller.pop(name, None)
 
     def get_global(self, name: str) -> str:
         if name in ("S_DATE", "S_TIME") and name not in self.globals:
@@ -82,28 +94,43 @@ def expand(text: str, store: MacroStore, *,
            eval_inline: Resolver | None = None,
            extended: Resolver | None = None,
            results: Callable[[str, str], str] | None = None,
-           objects: Resolver | None = None) -> str:
+           objects: Resolver | None = None, _depth: int = 0) -> str:
     """Expands all macro references in `text`.
 
     eval_inline receives the text after '=' in `=exp' and returns the resulting string.
     extended receives the text after ':' in `:function' and returns the resulting string.
     """
     s = text
-    stack: list[int] = []
+    stack: list[int | None] = []
     i = 0
     while i < len(s):
         c = s[i]
+        if c == "\\" and i + 1 < len(s) and s[i + 1] in ("$", "`"):
+            s = s[:i] + s[i + 1:]
+            i += 1
+            continue
         if c == "`":
             if i + 1 < len(s) and s[i + 1] == '"':
-                i += 2  # aspas compostas
+                stack.append(None)  # a compound quote inside an inline expression
+                i += 2
                 continue
             stack.append(i)
             i += 1
             continue
         if c == "'" and stack:
+            if stack[-1] is None:
+                if s[i - 1] == '"':
+                    stack.pop()
+                i += 1
+                continue
             p = stack.pop()
             inner = s[p + 1:i]
             value = _resolve_local(inner, store, eval_inline, extended, results, objects)
+            if "`" in value and inner in store.locals:
+                if _depth >= 60:
+                    raise StataError(1000, "too many macro expansions")
+                value = expand(value, store, eval_inline=eval_inline, extended=extended,
+                               results=results, objects=objects, _depth=_depth + 1)
             s = s[:p] + value + s[i + 1:]
             i = p + len(value)
             continue
@@ -130,7 +157,7 @@ def expand(text: str, store: MacroStore, *,
     return s
 
 
-_RESULT_REF = re.compile(r"^([recs])\(\s*([A-Za-z_][A-Za-z0-9_]*)\s*\)$")
+_RESULT_REF = re.compile(r"^([recs]|return)\(\s*([A-Za-z_][A-Za-z0-9_]*)\s*\)$")
 
 
 def _resolve_local(inner: str, store: MacroStore,

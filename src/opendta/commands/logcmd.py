@@ -226,6 +226,18 @@ def cmd_cmdlog(s: "Session", args: str) -> None:
 # assert
 # ---------------------------------------------------------------------------
 
+@command("_assert")
+def cmd_scalar_assert(s: "Session", args: str) -> None:
+    from ..lang.syntax import find_top
+    comma = find_top(args, ",")
+    opts = match_options(args[comma + 1:], {"msg": 3, "rc": 2}) if comma >= 0 else {}
+    value = s.eval(args[:comma] if comma >= 0 else args)
+    if isinstance(value, str):
+        raise StataError(109, "type mismatch")
+    if not value:
+        raise StataError(int(opts.get("rc", 9)), strip_outer_quotes(str(opts.get("msg", "assertion is false"))))
+
+
 @command("assert", byable=True)
 def cmd_assert(s: "Session", args: str) -> None:
     p = parse_standard(args)

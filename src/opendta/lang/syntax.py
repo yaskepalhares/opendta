@@ -187,20 +187,10 @@ def parse_options(text: str) -> list[tuple[str, str | None]]:
         i += m.end()
         arg = None
         if i < n and text[i] == "(":
-            depth, j = 0, i
-            while j < n:
-                if text[j] == "(":
-                    depth += 1
-                elif text[j] == ")":
-                    depth -= 1
-                    if depth == 0:
-                        break
-                elif text[j] == '"':
-                    k = text.find('"', j + 1)
-                    j = n - 1 if k == -1 else k
-                j += 1
-            if depth != 0:
+            end = next((k for k, c, depth in _scan(text[i:]) if depth == 0 and c == ")"), None)
+            if end is None:
                 raise StataError(198, "invalid syntax")
+            j = i + end
             arg = text[i + 1:j]
             i = j + 1
         out.append((name, arg))

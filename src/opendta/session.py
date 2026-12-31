@@ -171,6 +171,14 @@ class EvalContext:
             m = esample(self.s)
             return 1.0 if len(m) and m[0] else 0.0
         s = self.s
+        if kind == "scalar":
+            if raw not in s.scalars:
+                raise StataError(111, f"{raw} not found")
+            return s.scalars[raw]
+        if kind == "_caller":
+            if raw:
+                raise StataError(198, "invalid syntax")
+            return s.scopes[-1].caller_version if s.scopes else s.creturn("stata_version")
         if kind == "c":
             return s.creturn(raw, strict=True)
         store = {"r": s.r, "e": s.e, "s": s.sret}[kind]
@@ -182,8 +190,11 @@ class EvalContext:
         return M.SYSMISS
 
     def call_function(self, name: str, args: list[Value]) -> Value:
-        if name == "scalar" and len(args) == 1:
-            raise StataError(198, "invalid syntax")
+        if name == "replay" and not args:
+            arg = self.s.macros.get_local("0").lstrip()
+            return float(not arg or arg.startswith(","))
+        if name == "_by" and not args:
+            return float(self.s.by_groups is not None)
         return F.call(name, args)
 
 
@@ -251,6 +262,13 @@ class Session:
     # -- escopos ------------------------------------------------------------------
     def close_scope(self, scope) -> None:
         """Undoes what the program/do-file left behind: temporaries and preserve."""
+        for held in reversed(scope.held_estimates):
+            from .estimation.postest import _restore, _stored
+            snap = _stored(self).pop(held, None)
+            if snap is not None:
+                _restore(self, snap)
+        if scope.caller_version is not None:
+            self.version = scope.caller_version
         ds = self.data
         if scope.tempvars:
             gone = [n for n in scope.tempvars if ds.has(n)]
@@ -290,7 +308,12 @@ class Session:
         if kind == "c":
             v = self.creturn(name)
         else:
-            store = {"r": self.r, "e": self.e, "s": self.sret}[kind]
+            if kind == "return":
+                from .lang.programs import current_program_scope
+                scope = current_program_scope(self)
+                store = scope.pending if scope else {}
+            else:
+                store = {"r": self.r, "e": self.e, "s": self.sret}[kind]
             if name not in store:
                 return ""
             v = store[name]

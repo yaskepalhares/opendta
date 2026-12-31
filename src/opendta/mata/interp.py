@@ -8,6 +8,7 @@ variable.
 
 from __future__ import annotations
 
+from collections import ChainMap
 from typing import TYPE_CHECKING
 
 import numpy as np
@@ -15,9 +16,9 @@ import numpy as np
 from ..core.errors import StataError
 from . import ops
 from .display import render
-from .lexer import MataSyntaxError
+from .lexer import MataSyntaxError, tokenize
 from .parser import (AddrOf, Assign, Binary, Block, Break, Call, ClassDef, Continue, Decl, Deref, DoWhile,
-                     Empty, ExprStmt, For, FuncDef, If, IncDec, Member, MethodCall, Name, Num, Parser, RangeSub,
+                     Empty, ExprStmt, For, FuncDef, If, IncDec, Member, MethodCall, Name, Num, Parser, PointerCall, RangeSub,
                      Return, Str, StructDef, Subscript, Ternary, Transpose, Unary, While)
 from .values import MV, MataError, MataExit, Pointer, StructVal, SYS, empty, real, string, truth
 
@@ -50,6 +51,7 @@ class Frame:
     def __init__(self, name: str = "<istmt>", parent: "Frame | None" = None):
         self.name = name
         self.vars: dict[str, MV] = {}
+        self.fleeting: set[str] = set()
         self.types: dict[str, tuple[str, str]] = {}
         self.parent = parent           # only for external (global) variables
         self.this = None               # ClassVal inside a method
@@ -76,6 +78,19 @@ class Ref:
 
     def get(self) -> MV | None:
         return self.frame.vars.get(self.name)
+
+
+class FieldRef:
+    """Writable Mata member or dereferenced pointer passed to a library routine."""
+
+    def __init__(self, engine, frame, member):
+        self.engine, self.frame, self.member = engine, frame, member
+
+    def get(self):
+        return self.engine._value(self.member, self.frame)
+
+    def set(self, value):
+        self.engine.assign(self.member, value, self.frame)
 
 
 _DEFAULT_ORG_TYPES = {"real": "real", "complex": "complex", "string": "string", "pointer": "pointer",
@@ -106,12 +121,14 @@ def _names_used(node, out: set | None = None) -> set:
 class MataEngine:
     def __init__(self, session: "Session"):
         self.s = session
+        self.files = {}
         self.globals = Frame()
         self.funcs: dict[str, FuncDef] = {}
+        self.libraries: dict[str, dict] = {}
         self.structs: dict[str, StructDef] = {}
-        self.classes: dict[str, ClassDef] = {}
-        self.methods: dict[tuple[str, str], FuncDef] = {}
-        self.statics: dict[str, dict[str, MV]] = {}
+        self._classes: dict[str, ClassDef] = {}
+        self._methods: dict[tuple[str, str], FuncDef] = {}
+        self._statics: dict[str, dict[str, MV]] = {}
         self.depth = 0
         self.argc: list[int] = []      # number of arguments of each call (args())
         from . import library  # noqa: F401  (registers the functions)
@@ -155,16 +172,36 @@ class MataEngine:
                             stop_on_error, echo, self._remaining(chunks, k))
                 k += 1
                 continue
-            buf, echo_lines = text, list(raw)
-            j = k
+            source, echo_lines = [text], list(raw)
+            j, depth = k, 0
+            buffer_body = True
             while True:
+                # Buffer braced bodies before parsing. Incomplete lines inside
+                # a function may not be valid expressions on their own.
                 try:
-                    stmts = Parser(buf).parse_program()
+                    for tok in tokenize(source[-1]):
+                        if tok.kind == "op":
+                            depth += (tok.value == "{") - (tok.value == "}")
+                except MataSyntaxError:
+                    depth = 0  # let the parser report the original error
+                if buffer_body and depth > 0 and j + 1 < n:
+                    j += 1
+                    source.append(chunks[j][0])
+                    echo_lines.extend(chunks[j][1])
+                    continue
+                try:
+                    stmts = Parser("\n".join(source)).parse_program()
                     break
                 except MataSyntaxError as e:
+                    if buffer_body and not e.incomplete and len(source) > 1:
+                        # Replay malformed input incrementally to report the
+                        # error on the same line and resume at the next prompt.
+                        source, echo_lines = [text], list(raw)
+                        j, depth, buffer_body = k, 0, False
+                        continue
                     if e.incomplete and j + 1 < n:
                         j += 1
-                        buf += "\n" + chunks[j][0]
+                        source.append(chunks[j][0])
                         echo_lines.extend(chunks[j][1])
                         continue
                     stmts = e
@@ -188,6 +225,28 @@ class MataEngine:
 
     _HEADER = None
 
+    @property
+    def classes(self):
+        ns = self.s.interp.namespace
+        return self._classes if ns is None else ChainMap(ns.classes, self._classes)
+
+    @property
+    def methods(self):
+        ns = self.s.interp.namespace
+        return self._methods if ns is None else ChainMap(ns.methods, self._methods)
+
+    @property
+    def statics(self):
+        ns = self.s.interp.namespace
+        return self._statics if ns is None else ChainMap(ns.statics, self._statics)
+
+    def _definitions(self):
+        ns = self.s.interp.namespace
+        return ns.functions if ns is not None else self.funcs
+
+    def _function(self, name):
+        return self._definitions().get(name) or self.funcs.get(name)
+
     def _redefinition(self, text: str) -> str | None:
         """Name of the function (or struct) that the line redefines, if it already exists."""
         import re
@@ -201,7 +260,7 @@ class MataEngine:
         if not m:
             return None
         name = next(g for g in m.groups() if g)
-        return name if (name in self.funcs or name in self.structs) else None
+        return name if (name in self._definitions() or name in self.structs) else None
 
     def _echo(self, raw, first: bool) -> None:
         for idx, ln in enumerate(raw):
@@ -245,9 +304,9 @@ class MataEngine:
                 self.methods[(cname, mname)] = st
                 return
             if isinstance(st, FuncDef):
-                if st.name in self.funcs:
+                if st.name in self._definitions():
                     raise MataError(3000, f"{st.name}() already exists")   # VERIFY
-                self.funcs[st.name] = st
+                self._definitions()[st.name] = st
                 # the compiler warns about arguments the body does not use (observed in Stata 14,
                 # compat 0406)
                 used = _names_used(st.body)
@@ -300,10 +359,30 @@ class MataEngine:
             return
         sub = words[0]
         out = self.s.output
+        if sub == "mlib":
+            # Source-built libraries live in this session, independently of
+            # loaded symbols. No binary .mlib is read or written.
+            if len(words) > 2 and words[1] in ("create", "add"):
+                name = words[2].rstrip(",")
+                if words[1] == "create":
+                    self.libraries[name] = {}
+                else:
+                    from fnmatch import fnmatchcase
+                    library = self.libraries.setdefault(name, {})
+                    for symbol, entry in {**self.structs, **self.funcs}.items():
+                        if any(fnmatchcase(symbol+"()", pat) for pat in words[3:]):
+                            library[symbol] = entry
+            return
         if sub == "clear":
+            for handle in self.files.values():
+                handle.close()
+            self.files.clear()
             self.globals = Frame()
             self.funcs.clear()
             self.structs.clear()
+            self.classes.clear()
+            self.methods.clear()
+            self.statics.clear()
             return
         if sub in ("describe", "d", "de", "des", "desc", "descr", "descri", "describ"):
             # VERIFY: layout of mata describe
@@ -322,13 +401,13 @@ class MataEngine:
         if sub == "drop":
             for w in words[1:]:
                 if w.endswith("()"):
-                    if self.funcs.pop(w[:-2], None) is None:
+                    if self.funcs.pop(w[:-2], None) is None and self.structs.pop(w[:-2], None) is None:
                         raise StataError(3499, f"{w} not found")
                 else:
                     if self.globals.vars.pop(w, None) is None:
                         raise StataError(3499, f"{w} not found")
             return
-        if sub in ("set", "mlib", "mosave", "which", "memory", "query", "rename"):
+        if sub in ("set", "mosave", "which", "memory", "query", "rename"):
             if sub == "rename" and len(words) == 3:
                 old, new = words[1], words[2]
                 if old.endswith("()"):
@@ -485,7 +564,7 @@ class MataEngine:
             if isinstance(obj, StructVal) and node.name in obj.fields:
                 v = obj.fields[node.name]
                 if v.t == "pointer" and isinstance(v.scalar().get() if v.scalar() else None, str):
-                    return self.call_user(self.funcs[v.scalar().get()], node.args, fr)
+                    return self.call_user(self._function(v.scalar().get()), node.args, fr)
             raise MataError(3000, "class required")   # VERIFY
         hit = self.find_method(obj.sname, node.name)
         if hit is None:
@@ -496,6 +575,11 @@ class MataEngine:
         if sname in self.classes:
             return self.new_instance(sname)
         sd = self.structs.get(sname)
+        if sd is None:
+            for library in self.libraries.values():
+                if isinstance(library.get(sname), StructDef):
+                    sd = self.structs[sname] = library[sname]
+                    break
         if sd is None:
             raise MataError(3000, f"struct {sname} not found")
         return StructVal(sname, {nm: self._initial(el, org) for el, org, nm in sd.fields})
@@ -509,6 +593,8 @@ class MataEngine:
         if isinstance(node, Str):
             return string(node.value)
         if isinstance(node, Name):
+            if node.name == "NULL":
+                return MV([[None]], "pointer")
             if node.name in fr.vars:
                 return fr.vars[node.name]
             if fr.this is not None:
@@ -519,8 +605,10 @@ class MataEngine:
                 owner = self._static_owner(fr.this.sname, node.name)
                 if owner:
                     return self.statics[owner][node.name]
-            if fr is not self.globals and node.name in self.funcs:
-                pass
+            if fr is not self.globals and node.name not in self.funcs:
+                # VERIFY: an implicitly declared, unset local starts as 0 x 0.
+                fr.vars[node.name] = empty("real", 0, 0)
+                return fr.vars[node.name]
             raise MataError(3499, f"{node.name} not found")
         if isinstance(node, MethodCall):
             return self._method_call(node, fr)
@@ -567,6 +655,14 @@ class MataEngine:
             return MV(base.a[np.ix_(r, c)].copy(), base.t)
         if isinstance(node, AddrOf):
             return MV(np.array([[self._pointer_to(node.operand, fr)]], dtype=object), "pointer")
+        if isinstance(node, PointerCall):
+            ptr = self._value(node.pointer, fr)
+            if ptr.t != "pointer" or ptr.scalar() is None:
+                raise MataError(3010, "attempt to dereference NULL pointer")
+            name = ptr.scalar().get()
+            if not isinstance(name, str):
+                raise MataError(3000, "function pointer required")
+            return self.call(Call(name, node.args, global_call=True), fr)
         if isinstance(node, Deref):
             p = self._value(node.operand, fr)
             return self._deref(p)
@@ -587,7 +683,7 @@ class MataEngine:
             if name not in fr.vars:
                 raise MataError(3499, f"{name} not found")
             return Pointer(lambda: fr.vars[name], lambda v: fr.vars.__setitem__(name, v), name)
-        if isinstance(target, Call) and not target.args and target.func in self.funcs:
+        if isinstance(target, Call) and not target.args and self._function(target.func) is not None:
             return Pointer(lambda: target.func, None, target.func + "()")
         val = self._value(target, fr)
         box = {"v": val.copy()}
@@ -685,7 +781,7 @@ class MataEngine:
                 return
         if isinstance(target, Name):
             declared = fr.types.get(target.name)
-            if declared and declared[0] != "external":
+            if fr is self.globals and declared and declared[0] != "external":
                 self._check_type(target.name, declared, value)
             new = value.copy()
             if declared and declared[0] == "external":
@@ -774,24 +870,41 @@ class MataEngine:
     # function calls -----------------------------------------------------
     def call(self, node: Call, fr: Frame):
         name = node.func
-        if fr.this is not None:
+        if fr.this is not None and not node.global_call:
             hit = self.find_method(fr.this.sname, name)
             if hit is not None:
                 return self.call_method(fr.this, hit[0], hit[1], node.args, fr)
-        if name in self.classes and name not in self.funcs:
-            if any(a is not None for a in node.args):
-                raise MataError(3000, f"{name}() takes no arguments")   # VERIFY
-            return MV(np.array([[self.new_instance(name)]], dtype=object), "struct")
+        if name in self.classes and self._function(name) is None:
+            dims = [self._value(a, fr).int_scalar() for a in node.args]
+            if len(dims) > 2 or any(n < 0 for n in dims):
+                raise MataError(3300, "argument out of range")
+            rows, cols = ([1, 1] + dims)[-2:]
+            values = np.empty((rows, cols), dtype=object)
+            for idx in np.ndindex(values.shape):
+                values[idx] = self.new_instance(name)
+            return MV(values, "struct")
         # variable holding a pointer to a function: (*f)(x) is not accepted syntax here
-        if name in self.funcs:
-            return self.call_user(self.funcs[name], node.args, fr)
+        if name == "isfleeting" and len(node.args) == 1:
+            arg = node.args[0]
+            self._value(arg, fr)
+            if isinstance(arg, Name):
+                return real(float(arg.name in fr.fleeting))
+            return real(float(not isinstance(arg, (Member, Deref, Assign))))
+        if self._function(name) is None:
+            for library in self.libraries.values():
+                if isinstance(library.get(name), FuncDef):
+                    self.funcs[name] = library[name]
+                    break
+        f = self._function(name)
+        if f is not None:
+            return self.call_user(f, node.args, fr)
         from .library import LIBRARY
         entry = LIBRARY.get(name)
         if entry is None:
             if name in fr.vars and fr.vars[name].t == "pointer":
                 target = fr.vars[name].scalar().get() if fr.vars[name].scalar() else None
-                if isinstance(target, str) and target in self.funcs:
-                    return self.call_user(self.funcs[target], node.args, fr)
+                if isinstance(target, str) and self._function(target):
+                    return self.call_user(self._function(target), node.args, fr)
             raise MataError(3499, f"{name}() not found")
         fn, lo, hi, outs = entry
         n = len(node.args)
@@ -807,11 +920,14 @@ class MataEngine:
                 refs.append(None)
                 continue
             if k in outs:
-                if isinstance(a, Name):
+                if isinstance(a, Assign) and isinstance(a.target, Name):
+                    self.eval(a, fr)
+                    a = a.target
+                if isinstance(a, Name) and not (fr.this and a.name not in fr.vars and a.name in fr.this.fields):
                     refs.append(Ref(fr, a.name))
                     vals.append(fr.vars.get(a.name))
                     continue
-                refs.append(None)
+                refs.append(FieldRef(self, fr, a) if isinstance(a, (Member, Name, Deref)) else None)
                 vals.append(self._value(a, fr))
                 continue
             refs.append(Ref(fr, a.name) if isinstance(a, Name) else None)
@@ -854,7 +970,7 @@ class MataEngine:
             raise MataError(3000, "stack overflow")
         local = Frame(f.name)
         local.this, local.cls = this, cls
-        back: list[tuple[str, str]] = []
+        back: list[tuple[str, object, MV]] = []
         for p, a in zip(f.params, args):
             if a is None:
                 continue
@@ -867,10 +983,15 @@ class MataEngine:
                     raise
             local.vars[p.name] = v
             local.types[p.name] = (p.eltype, p.org)
-            if isinstance(a, Name):
-                back.append((p.name, a.name))
+            if isinstance(a, Assign):
+                a = a.target
+            if not isinstance(a, (Name, Member, Deref)) or (isinstance(a, Name) and a.name in fr.fleeting):
+                local.fleeting.add(p.name)
+            if isinstance(a, (Name, Member, Deref)):
+                back.append((p.name, a, v))
         for p in f.params[n:]:
             local.types[p.name] = (p.eltype, p.org)
+            local.vars[p.name] = self._initial(p.eltype, p.org)
         self.depth += 1
         self.argc.append(n)
         result = None
@@ -887,9 +1008,9 @@ class MataEngine:
             self.depth -= 1
             self.argc.pop()
         # pass by reference: the final value of the parameter goes back to the variable
-        for pname, vname in back:
-            if pname in local.vars:
-                fr.vars[vname] = local.vars[pname]
+        for pname, target, original in back:
+            if pname in local.vars and local.vars[pname] is not original:
+                self.assign(target, local.vars[pname], fr)
         if f.rettype == "void":
             return None
         if result is None:

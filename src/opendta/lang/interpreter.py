@@ -52,6 +52,8 @@ def _is_prefix_word(word: str) -> str | None:
 class Interpreter:
     def __init__(self, session: "Session"):
         self.s = session
+        self.namespace = None
+        self.loading_ado = False
 
     # ------------------------------------------------------------------
     # Running a sequence of lines
@@ -198,10 +200,13 @@ class Interpreter:
                 else:
                     after_comment = False
                     k += 1
-        if name in self.s.programs:
+        programs = self.namespace.programs if self.loading_ado else self.s.programs
+        if name in programs:
             raise StataError(110, f"{name} already defined")
-        self.s.programs[name] = make_program(name, options, list(lines[i + 1:j]),
-                                             self.s.current_dofile)
+        prog = make_program(name, options, list(lines[i + 1:j]), self.s.current_dofile)
+        if self.loading_ado:
+            prog.namespace = self.namespace
+        programs[name] = prog
         self._after(echo)
         return j + 1
 
@@ -213,11 +218,19 @@ class Interpreter:
         if path is None:
             return None
         from ..commands.program import _run_file
-        _run_file(self.s, f'"{path}"', echo=False, new_scope=True)
-        prog = self.s.programs.get(word)
+        from .programs import AdoNamespace
+        previous = self.namespace, self.loading_ado
+        local = AdoNamespace()
+        self.namespace, self.loading_ado = local, True
+        try:
+            _run_file(self.s, f'"{path}"', echo=False, new_scope=True)
+        finally:
+            self.namespace, self.loading_ado = previous
+        prog = local.programs.get(word)
         if prog is None:
             # VERIFY: Stata's message when the .ado does not define the program
             raise StataError(199, f"{path.name} found but program {word} not defined")
+        self.s.programs[word] = prog
         prog.source = str(path)
         return prog
 
@@ -232,9 +245,12 @@ class Interpreter:
             label = f" begin {prog.name} ---"
             self.s.output.write(pad + "-" * max(4, width - len(pad) - len(label)) + label + "\n",
                                 "text", force=True)
+        previous = self.namespace, self.loading_ado
+        self.namespace, self.loading_ado = prog.namespace, False
         try:
             self._run_range(prog.lines, 0, len(prog.lines), echo=None)
         finally:
+            self.namespace, self.loading_ado = previous
             if tracing:
                 label = f" end {prog.name} ---"
                 self.s.output.write(pad + "-" * max(4, width - len(pad) - len(label)) + label + "\n",
@@ -260,7 +276,7 @@ class Interpreter:
             if ln.kind == "comment" and ln.echo_lines and ln.echo_lines[0].lstrip().startswith("*"):
                 return "\n".join(ln.echo_lines)
             return ln.text if ln.kind == "cmd" else ""
-        chunks = [(code(ln), ln.echo_lines) for ln in lines[i + 1:j]]
+        chunks = [(self.s.expand(code(ln)), ln.echo_lines) for ln in lines[i + 1:j]]
         from ..mata.interp import MataLeave
         try:
             self.s.mata.run_block(chunks, echo=bool(echo), stop_on_error=colon)
@@ -385,6 +401,9 @@ class Interpreter:
             self._after(echo)
             return j + 1
         prefix = _is_prefix_word(word)
+        if header == "nobreak":
+            self._run_range(lines, i + 1, j, echo=echo)
+            return j + 1
         if prefix is not None or header == "":
             self._prefixed_block(header, lines, i, j, echo=echo)
             return j + 1
@@ -416,7 +435,14 @@ class Interpreter:
         while idx < end:
             ln = lines[idx]
             if ln.kind != "cmd":
-                break
+                k = idx
+                while k < end and lines[k].kind != "cmd":
+                    k += 1
+                if k >= end or split_command(lines[k].text.strip())[0] != "else":
+                    break
+                for comment in lines[idx:k]:
+                    self._echo(comment, echo)
+                idx, ln = k, lines[k]
             raw = ln.text.strip()
             word, rest = split_command(raw)
             if first:
@@ -468,8 +494,6 @@ class Interpreter:
                 nxt = idx + 1
             self._after(echo)
             idx = nxt
-            if kind == "else":
-                break
         return idx
 
     def _truth(self, expr_text: str) -> bool:
@@ -516,7 +540,7 @@ class Interpreter:
         else:
             ltype, _, arg = rest.partition(" ")
             arg = arg.strip()
-            if ltype == "local":
+            if _is_abbrev(ltype, "local", 3):
                 items = split_words(self.s.macros.get_local(arg))
             elif ltype == "global":
                 items = split_words(self.s.macros.get_global(arg))
@@ -618,7 +642,11 @@ class Interpreter:
         # built-in commands (including abbreviated ones) come before programs: with `program define
         # pr`, typing `pr` still calls `program` (observed in Stata 14,
         # compat/expected/0201_programas.log)
-        prog = None if lookup(word) is not None else self.s.programs.get(word)
+        prog = None
+        if lookup(word) is None:
+            if self.namespace:
+                prog = self.namespace.programs.get(word)
+            prog = prog or self.s.programs.get(word)
         if prog is None and lookup(word) is None and _plain_name(word):
             prog = self._autoload(word)
         if prog is not None:
@@ -651,7 +679,7 @@ class Interpreter:
 
     def _with_prefixes(self, words: list[str], action, block: bool = False) -> None:
         out = self.s.output
-        full = [_is_prefix_word(w) or w for w in words]
+        full = [_is_prefix_word(w) or w for w in words if w not in ("break", "nobreak")]
         for w in full:
             if w not in ("quietly", "noisily", "capture"):
                 raise StataError(198, "invalid syntax")

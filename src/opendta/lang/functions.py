@@ -205,6 +205,15 @@ def _str1(fn: Callable[[str], Value]) -> Impl:
 
 register("strlen", 1)(_str1(lambda s: float(len(s.encode("utf-8")))))
 alias("length", "strlen")
+
+
+@register("udstrlen", 1)
+def _udstrlen(val: Value) -> float:
+    import unicodedata as ud
+    return float(sum(0 if ud.combining(c) else 2 if ud.east_asian_width(c) in "WF" else 1
+                     for c in _s(val)))
+
+
 register("ustrlen", 1)(_str1(lambda s: float(len(s))))
 register("strupper", 1)(_str1(lambda s: s.upper()))
 register("strlower", 1)(_str1(lambda s: s.lower()))
@@ -278,6 +287,9 @@ def _substr(s: Value, n1: Value, n2: Value) -> str:
 @register("strpos", 2)
 def _strpos(s1: Value, s2: Value) -> float:
     return float(_s(s1).find(_s(s2)) + 1)
+
+
+alias("index", "strpos")
 
 
 @register("subinstr", 4)
@@ -505,7 +517,15 @@ _ulast_match: list[re.Match[str] | None] = [None]
 
 @register("ustrregexm", 2, 3)
 def _ustrregexm(s: Value, pattern: Value, noc: Value | None = None) -> float:
-    m = re.search(_s(pattern), _s(s), _uflags(noc))
+    pat = _s(pattern)
+    # VERIFY: ICU permits a repeated anchor. Python needs an explicit group.
+    if pat.startswith("^*"):
+        pat = "(?:^)*" + pat[2:]
+    try:
+        m = re.search(pat, _s(s), _uflags(noc))
+    except re.error:
+        _ulast_match[0] = None
+        return -1.0
     _ulast_match[0] = m
     return 1.0 if m else 0.0
 
@@ -536,6 +556,7 @@ register("invnormal", 1)(_num(lambda p: stats.norm.ppf(p) if 0 < p < 1 else None
 register("lnnormal", 1)(_num(lambda z: stats.norm.logcdf(z)))
 register("chi2", 2)(_num(lambda df, x: stats.chi2.cdf(x, df) if df > 0 else None))
 register("chi2tail", 2)(_num(lambda df, x: stats.chi2.sf(x, df) if df > 0 else None))
+alias("chiprob", "chi2tail")
 register("invchi2", 2)(_num(lambda df, p: stats.chi2.ppf(p, df) if 0 <= p < 1 else None))
 register("invchi2tail", 2)(_num(lambda df, p: stats.chi2.isf(p, df) if 0 < p <= 1 else None))
 register("F", 3)(_num(lambda d1, d2, f: stats.f.cdf(f, d1, d2)))

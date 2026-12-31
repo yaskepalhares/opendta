@@ -34,6 +34,8 @@ def _is_delimit(cmd: str) -> str | None:
     s = cmd.strip()
     if not s.startswith("#d"):
         return None
+    if s.endswith(";") and "#delimit".startswith(s[:-1].strip()):
+        return ";"
     head, _, rest = s.partition(" ")
     if not "#delimit".startswith(head) or len(head) < 2:
         return None

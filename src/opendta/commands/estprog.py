@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import fnmatch
 import re
 from typing import TYPE_CHECKING
 
@@ -12,6 +13,7 @@ from ..core.constraints import constraint_transform
 from ..core.dataset import NAME_RE, Dataset, Variable
 from ..core.errors import StataError
 from ..lang.syntax import match_options
+from ..lang.words import strip_outer_quotes
 from .datacmds import _signature
 from .matrix import Matrix, _store, get_matrix
 from .registry import command
@@ -198,3 +200,45 @@ def cmd_matcproc(s: "Session", args: str) -> None:
     store[words[0]] = Matrix(T, list(b.colnames), [f"c{j}" for j in range(1, T.shape[1] + 1)])
     store[words[1]] = Matrix(a, ["r1"], list(b.colnames))
     store[words[2]] = cns.copy()
+
+
+@command("est_expand")
+def cmd_est_expand(s: "Session", args: str) -> None:
+    from ..estimation.postest import _stored
+    names = []
+    for pat in strip_outer_quotes(args.strip()).split():
+        if pat == ".":
+            names.append(s.e.get("_estimates_name", "."))
+            continue
+        matches = [k for k in _stored(s) if pat == "_all" or fnmatch.fnmatchcase(k, pat)]
+        if not matches:
+            raise StataError(111, f"estimation result {pat} not found")
+        names.extend(matches)
+    s.r = {"names": " ".join(names)}
+
+
+@command("_est")
+def cmd_est(s: "Session", args: str) -> None:
+    from ..estimation.postest import _stored, _restore, _snapshot
+    head, _, options = args.partition(",")
+    words = head.split()
+    if len(words) != 2 or words[0] not in ("hold", "unhold"):
+        raise StataError(198, "invalid syntax")
+    sub, name = words
+    o = match_options(options, {"restore": 3, "nullok": 4, "estsystem": 3, "estimates": 3, "varname": 3})
+    st = _stored(s)
+    if sub == "hold":
+        if name in st:
+            raise StataError(110, f"{name} already defined")
+        if not s.e and "nullok" not in o:
+            raise StataError(301, "last estimates not found")
+        st[name] = _snapshot(s)
+        if s.scopes and "restore" in o:
+            s.scopes[-1].held_estimates.append(name)
+        s.e = {}
+        s._estimates = None
+        s.data.esample = None
+    else:
+        if name not in st:
+            raise StataError(111, f"estimation result {name} not found")
+        _restore(s, st.pop(name))

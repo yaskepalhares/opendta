@@ -16,6 +16,47 @@ def _square(a: np.ndarray) -> None:
         raise conformability()
 
 
+@lib("_hqrdp", 4, outs=(0, 1, 2, 3))
+def _hqrdp(eng, v, r):
+    from scipy.linalg import qr
+    (h, tau), upper, piv = qr(real_arg(v[0]), mode="raw", pivoting=True)
+    for ref, value in zip(r, (h, tau, upper, piv + 1)):
+        if ref is not None:
+            ref.set(real(np.atleast_2d(value)))
+
+
+@lib("hqrdmultq1t", 3)
+def _hqrdmultq1t(eng, v, r):
+    h, tau, y = map(real_arg, v)
+    k = min(h.shape)
+    if len(y) != len(h) or tau.size != k:
+        raise conformability()
+    result = y.copy()
+    for j, scale in enumerate(tau.ravel()):
+        u = np.r_[1., h[j+1:, j]]
+        result[j:] -= scale * np.outer(u, u @ result[j:])
+    return real(result[:k])
+
+
+@lib("_solveupper", 2, 3, outs=(1,))
+def _solveupper(eng, v, r):
+    from scipy.linalg import solve_triangular
+    a, y = map(real_arg, v[:2])
+    _square(a)
+    if len(a) != len(y):
+        raise conformability()
+    tol = v[2].real_scalar() if len(v) == 3 else SYS
+    diag = np.abs(a.diagonal())
+    if tol >= SYS:
+        tol = np.finfo(float).eps * len(a) * diag.max(initial=0)
+    keep = diag > tol
+    result = np.zeros_like(y)
+    result[keep] = solve_triangular(a[np.ix_(keep, keep)], y[keep])
+    if r[1] is not None:
+        r[1].set(real(result))
+    return real(keep.sum())
+
+
 @lib("diag", 1)
 def _diag(eng, v, r):
     a = real_arg(v[0])
@@ -190,12 +231,17 @@ def _eigenvalues(eng, v, r):
 
 
 @lib("svd", 4, 4, outs=(1, 2, 3))
-def _svd(eng, v, r):
-    U, s, Vt = np.linalg.svd(real_arg(v[0]), full_matrices=False)
+def _svd(eng, v, r, full=False):
+    U, s, Vt = np.linalg.svd(real_arg(v[0]), full_matrices=full)
     for k, val in ((1, real(U)), (2, real(s.reshape(-1, 1))), (3, real(Vt))):
         if r[k]:
             r[k].set(val)
     return None
+
+
+@lib("fullsvd", 4, outs=(1, 2, 3))
+def _fullsvd(eng, v, r):
+    return _svd(eng, v, r, full=True)
 
 
 @lib("svdsv", 1)

@@ -60,6 +60,31 @@ pytest
 
 O resultado esperado é `N passed`, sem `failed`. Se algo falhar, copie a saída do Terminal e me envie.
 
+### Testes opcionais de pacotes da comunidade
+
+Use um diretório PLUS com instalações confiáveis de `ftools`, `reghdfe`,
+`ppmlhdfe`, `ivreg2`, `ranktest` e `estout` (que fornece o `esttab`).
+Forneça à parte o código-fonte original `livreg2.do` do SSC. Defina as duas
+variáveis no terminal de teste e ajuste os caminhos antes de executar.
+
+```sh
+export OPENDTA_TEST_SSC="$HOME/ado/plus"
+export OPENDTA_IVREG2_SOURCE="/absolute/path/to/livreg2.do"
+pytest -q tests/test_community_packages.py
+```
+
+Os testes executam os arquivos ado instalados em um painel gerado e conferem
+os coeficientes, os erros padrão por conglomerado, as estatísticas de
+identificação e o arquivo CSV com os resultados do Stata 14 e do Stata 17.
+Sem `OPENDTA_TEST_SSC`, esses testes são omitidos. O repositório não inclui
+os pacotes e os testes não fazem downloads.
+
+Para usar o `ivreg2` interativamente, execute `run "/absolute/path/to/livreg2.do"`
+uma vez em uma sessão nova antes de chamar o comando. Esse arquivo limpa
+o Mata durante a preparação. Os comandos `mata mlib` registram as definições
+na memória durante a sessão. O OpenDTA não carrega bibliotecas `.mlib`
+compiladas pelo Stata. A cobertura se limita às formas usadas nos testes.
+
 ## 2. Abrir o programa
 
 ```bash
