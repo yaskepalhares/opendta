@@ -12,6 +12,7 @@ OpenDTA runs do-files written for Stata 14, reads and writes `.dta` datasets and
 - [What OpenDTA does](docs/features.md)
 - [Roadmap and the commands still missing](ROADMAP.md)
 - [Testing and comparing with Stata](docs/testing.md)
+- [Jupyter kernel (preview)](docs/jupyter.md)
 - [Development](docs/development.md)
 - [Development policy (clean room)](docs/clean-room-policy.md)
 
