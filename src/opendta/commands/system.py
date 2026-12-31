@@ -283,8 +283,19 @@ def cmd_clear(s: "Session", args: str) -> None:
             s.r.clear()
             s.e.clear()
             s.sret.clear()
-        if t in ("all", "*"):
+        if t in ("all", "*", "mata") and s._mata is not None:
+            s.mata.subcommand("clear")
+        if t in ("all", "*", "programs"):
+            s.programs.clear()
+        elif t == "ado":
+            for name in [k for k, p in s.programs.items() if p.source.endswith(".ado")]:
+                del s.programs[name]
+        if t in ("all", "*", "matrix"):
+            getattr(s, "matrices", {}).clear()
             s.scalars.clear()
+        if t in ("all", "*"):
+            getattr(s, "_stored_estimates", {}).clear()
+            s._estimates = None
             from ..lang.classes import clear_classes
             clear_classes(s)
         if t in ("", "all", "*"):

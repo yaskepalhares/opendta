@@ -36,6 +36,9 @@ class AdoNamespace:
     """Subprograms and Mata functions private to an autoloaded ado file."""
     programs: dict[str, Program] = field(default_factory=dict)
     functions: dict = field(default_factory=dict)
+    classes: dict = field(default_factory=dict)
+    methods: dict = field(default_factory=dict)
+    statics: dict = field(default_factory=dict)
 
 
 @dataclass

@@ -8,6 +8,7 @@ variable.
 
 from __future__ import annotations
 
+from collections import ChainMap
 from typing import TYPE_CHECKING
 
 import numpy as np
@@ -125,9 +126,9 @@ class MataEngine:
         self.funcs: dict[str, FuncDef] = {}
         self.libraries: dict[str, dict] = {}
         self.structs: dict[str, StructDef] = {}
-        self.classes: dict[str, ClassDef] = {}
-        self.methods: dict[tuple[str, str], FuncDef] = {}
-        self.statics: dict[str, dict[str, MV]] = {}
+        self._classes: dict[str, ClassDef] = {}
+        self._methods: dict[tuple[str, str], FuncDef] = {}
+        self._statics: dict[str, dict[str, MV]] = {}
         self.depth = 0
         self.argc: list[int] = []      # number of arguments of each call (args())
         from . import library  # noqa: F401  (registers the functions)
@@ -223,6 +224,21 @@ class MataEngine:
         return sum(1 for text, _ in chunks[j + 1:] if text.strip())
 
     _HEADER = None
+
+    @property
+    def classes(self):
+        ns = self.s.interp.namespace
+        return self._classes if ns is None else ChainMap(ns.classes, self._classes)
+
+    @property
+    def methods(self):
+        ns = self.s.interp.namespace
+        return self._methods if ns is None else ChainMap(ns.methods, self._methods)
+
+    @property
+    def statics(self):
+        ns = self.s.interp.namespace
+        return self._statics if ns is None else ChainMap(ns.statics, self._statics)
 
     def _definitions(self):
         ns = self.s.interp.namespace
